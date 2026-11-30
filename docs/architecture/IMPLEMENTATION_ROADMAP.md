@@ -55,7 +55,8 @@ Explicitly **not** in M0: real ad platform calls, real LLM calls in CI, billing.
 
 ## 2a. M0 status (updated 2026-11-30, M0 finalization)
 
-**M0: NOT FULLY CLOSED – STAGING NOT DEPLOYED.** Code: **M0 CODE COMPLETE – AWS DEPLOYMENT PENDING** —
+**Status: M0 CODE COMPLETE — AWS STAGING DEPLOYMENT IN PROGRESS** (deployment readiness and the
+Definition-of-done tracker: [infra/terraform/STAGING_READINESS.md](../../infra/terraform/STAGING_READINESS.md)). Code —
 all required GitHub Actions checks passed on commit `a5f19b7`
 ([ci run 46466327538](https://github.com/matuspalencik123456789-stack/fuchs/actions/runs/46466327538):
 backend, frontend, e2e, images ×3 incl. the new Trivy gates, security, workflow-lint with actionlint,
@@ -92,11 +93,11 @@ criterion "deploy to staging via pipeline" is unmet. Nothing below is verified o
 ### Outstanding (not complete)
 | Item | Status | Blocked by |
 |---|---|---|
-| **Staging on AWS** | Terraform written + statically verified, never planned/applied; `deploy-staging.yml` never run | Q-21: AWS account, Route 53 zone, protected trusted branch, GitHub `staging` environment |
+| **Staging on AWS** | Terraform written + statically verified, never planned/applied; `deploy-staging.yml` never run. GitHub foundation prepared as `scripts/github-staging-foundation.sh` (owner runs it; this session cannot change GitHub settings) | Q-21: AWS account, Route 53 zone; owner runs the GitHub foundation steps |
 | OIDC subject verification with a real token | `oidc-subject-check` workflow written, not run | trusted branch + `TRUSTED_BRANCH` variable |
 | IAM Access Analyzer validation | `scripts/validate-iam-policies.sh` written; rendering verified offline | AWS credentials |
 | Load test on staging-class RDS | runbook written, not run | staging |
-| AWS KMS key provider in code | not implemented; staging runs with `unavailable` (fail closed) | planned with M4 integrations |
+| AWS KMS key provider in code | not implemented; staging runs with `unavailable` (fail closed). **Blocks M0 DoD item 11** (KMS verified with the AWS-backed provider) | decision: implement for M0 or move criterion to M4 |
 | OTel traces on AWS (ADOT → X-Ray) | not implemented | follow-up |
 | `/readyz` checks Redis | not implemented. (The `api` ECS container **liveness** check on `/healthz` exists — `envs/staging/ecs.tf`; readiness is deliberately not used for ECS health so a pending migration never kills running tasks.) | follow-up |
 | Email delivery of invitations | not implemented (link shown once) | M1/M2 |

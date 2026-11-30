@@ -10,6 +10,10 @@ on:
         description: "Run the db-bootstrap task (first deploy, or after bumping secrets_version)"
         type: boolean
         default: false
+      apply_infra_changes:
+        description: "Also apply NON-image infrastructure changes (only after reviewing the plan shown by a run without this flag)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -91,6 +95,25 @@ jobs:
         run: |
           echo "APP_CURRENT=$(terraform output -raw app_image_tag 2>/dev/null || echo bootstrap)" >> "$GITHUB_ENV"
           echo "KC_CURRENT=$(terraform output -raw keycloak_image_tag 2>/dev/null || echo bootstrap)" >> "$GITHUB_ENV"
+      # Human review of infrastructure changes: plan with the CURRENT image tags (no rollout). Any
+      # remaining diff is an infrastructure change; it is shown in the job summary and the deploy
+      # stops unless the operator re-runs with apply_infra_changes=true after reviewing it.
+      - name: Guard — infrastructure changes need an explicit, reviewed decision
+        working-directory: infra/terraform/envs/staging
+        run: |
+          set +e
+          terraform plan -input=false -lock-timeout=5m -detailed-exitcode -no-color \
+            -var "app_image_tag=$APP_CURRENT" -var "keycloak_image_tag=$KC_CURRENT" \
+            -var "migrate_image_tag=$APP_CURRENT" > /tmp/infra-plan.txt
+          code=$?
+          set -e
+          { echo "### Infrastructure changes in ${TAG} (image rollout excluded)"; echo '```'
+            grep -E '^ *[-+~]|Plan:|No changes' /tmp/infra-plan.txt | tail -n 120; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$code" -eq 1 ]; then echo "::error::terraform plan failed"; tail -n 40 /tmp/infra-plan.txt; exit 1; fi
+          if [ "$code" -eq 2 ] && [ "${{ inputs.apply_infra_changes }}" != "true" ]; then
+            echo "::error::This commit changes infrastructure. Review the plan in the job summary, then re-run with apply_infra_changes=true."
+            exit 1
+          fi
       - working-directory: infra/terraform/envs/staging
         run: |
           terraform apply -input=false -auto-approve -lock-timeout=5m \

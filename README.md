@@ -3,7 +3,7 @@
 Multi-tenant, AI-assisted advertising operations platform for agencies (Google Ads, Meta Ads, TikTok Ads).
 
 * **Architecture**: [`docs/architecture/`](docs/architecture/README.md) (Phase 1 specification, ADRs, spikes)
-* **Status**: Phase 2, milestone **M0 — not fully closed, staging not deployed**; M0 **code complete (CI green) – AWS deployment pending** (see [roadmap](docs/architecture/IMPLEMENTATION_ROADMAP.md#2a-m0-status-updated-2026-11-30-m0-finalization))
+* **Status**: Phase 2, milestone **M0 CODE COMPLETE — AWS STAGING DEPLOYMENT IN PROGRESS** (see [roadmap](docs/architecture/IMPLEMENTATION_ROADMAP.md#2a-m0-status-updated-2026-11-30-m0-finalization))
 
 ## Repository layout
 

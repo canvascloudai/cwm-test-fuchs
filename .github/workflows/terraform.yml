@@ -1,11 +1,11 @@
 name: terraform
 
+# No path filter: `static` is a required status check on the trusted branch, and a required check
+# that does not run (path-filtered) would block every unrelated pull request.
 on:
   pull_request:
-    paths: ["infra/terraform/**", "infra/db/**", ".github/workflows/terraform.yml", "scripts/*iam*"]
   push:
     branches: [main, "claude/**"]
-    paths: ["infra/terraform/**", "infra/db/**", ".github/workflows/terraform.yml", "scripts/*iam*"]
 
 permissions:
   contents: read

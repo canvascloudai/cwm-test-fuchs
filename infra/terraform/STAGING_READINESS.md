@@ -1,0 +1,105 @@
+# AWS staging — readiness for the first deployment
+
+**Status: M0 CODE COMPLETE — AWS STAGING DEPLOYMENT IN PROGRESS.** Nothing has been planned
+against, applied to or deployed in AWS. Every "verified" below names where it was verified;
+"AWS" never appears unless it ran there.
+
+## 1. How `TRUSTED_BRANCH` gates everything
+
+`vars.TRUSTED_BRANCH` is a **repository** variable (job-level `if:` is evaluated before an
+environment is attached, so an environment variable would not work there).
+
+| Workflow / job | Trigger | Gate | What it can do |
+|---|---|---|---|
+| `terraform` / `static` | every PR + push | none (no `id-token`) | fmt, validate, offline tests, IAM scenarios, Trivy IaC |
+| `terraform` / `plan-staging` | push | `event == push` **and** `TRUSTED_BRANCH != ''` **and** `ref == refs/heads/$TRUSTED_BRANCH` **and** `AWS_TERRAFORM_PLAN_ROLE_ARN != ''` | OIDC token → plan role (read-only) → `terraform plan` |
+| `deploy-staging` / `deploy` | `workflow_dispatch` only | `TRUSTED_BRANCH != ''` **and** ref match (job `if` + first step) + environment `staging` (reviewer, branch policy) | OIDC → deploy role (images, one-off tasks) and apply role (Terraform) |
+| `oidc-subject-check` (both jobs) | `workflow_dispatch` only | same branch gate; second job also environment `staging` | prints allow-listed claims only; no AWS |
+
+Enforced in CI by `scripts/check-workflow-trust.py` (every `id-token: write` job must carry the
+branch gate; PR-triggerable workflows additionally `event == push`). While `TRUSTED_BRANCH` is
+unset no job requests an OIDC token (observed: `plan-staging` skipped with 0 steps in
+[run 46465644985](https://github.com/matuspalencik123456789-stack/fuchs/actions/runs/46465644985)).
+
+## 2. OIDC subjects the IAM trust policies expect
+
+| Role | Exact `sub` (StringEquals) | `aud` |
+|---|---|---|
+| `adpilot-gha-terraform-plan` | `repo:matuspalencik123456789-stack@271151704/fuchs@1477607508:ref:refs/heads/main` | `sts.amazonaws.com` |
+| `adpilot-gha-terraform-apply-staging`, `adpilot-staging-gha-deploy` | `repo:matuspalencik123456789-stack@271151704/fuchs@1477607508:environment:staging` | `sts.amazonaws.com` |
+
+Owner id 271151704 and repository id 1477607508 are read from the GitHub API. The immutable
+`OWNER@ID/REPO@ID` format applies to repositories created after 2026-07-15 per GitHub's OIDC
+reference (this one: 2026-11-30) — **not yet observed in a real token**. Verify with
+`oidc-subject-check` (step 4 below) before bootstrap; it prints `sub`, never the token. The
+environment subject contains no ref, so the `staging` environment's branch policy is part of
+the trust boundary.
+
+## 3. Prerequisites
+
+### A. GitHub (owner runs `scripts/github-staging-foundation.sh`; nothing here touches AWS)
+| Item | Value | Step |
+|---|---|---|
+| Trusted branch | `main`, created at a commit whose 9 required checks are green | `create-main <sha>` |
+| Default branch | `main` (Dependabot and new PRs then target it) | `create-main` |
+| Ruleset on `main` | PR required (0 approvals — single maintainer), required checks `backend`, `frontend`, `e2e`, `security`, `workflow-lint`, `images (backend)`, `images (web)`, `images (keycloak)`, `static` from the GitHub Actions app (id 15368), branch up to date, no force push, no deletion, no bypass | `protect-main` |
+| Environment `staging` | required reviewer = owner; *prevent self-review* **off** (a sole maintainer must be able to approve; the approval is still a deliberate manual step); deployment branches = `main` only; **no secrets** | `staging-env` |
+| `TRUSTED_BRANCH` | `main` — only after the three steps above | `trusted-branch` |
+| AWS role variables | `AWS_ACCOUNT_ID`, `TF_STATE_BUCKET`, `AWS_TERRAFORM_PLAN_ROLE_ARN`, `AWS_TERRAFORM_APPLY_ROLE_ARN`, `STAGING_DOMAIN`, `STAGING_ROUTE53_ZONE_ID`, `STAGING_ALARM_EMAIL`, later `AWS_DEPLOY_ROLE_ARN` — set only from real bootstrap/staging outputs | after bootstrap |
+
+No AWS secret, key or token is ever stored in GitHub (OIDC only).
+
+### B. AWS — must exist before bootstrap (owner)
+| Item | Notes |
+|---|---|
+| Dedicated staging AWS account | not production; account id needed for `aws_account_id` / bucket name |
+| Short-lived admin access for the one-time bootstrap | IAM Identity Center / SSO session preferred; never static keys in CI |
+| Public Route 53 hosted zone for the staging domain | zone id + domain; DNS delegation from the parent domain must work (ACM DNS validation) |
+| Region `eu-central-1`, service quotas for Fargate/RDS/NAT/EIP | defaults are normally sufficient |
+| GitHub OIDC provider | created by bootstrap (`create_github_oidc_provider = true`) unless one already exists in the account (then set `false`) |
+
+### C. Created by Terraform
+* **bootstrap** (human, local state, once): state bucket `adpilot-tfstate-<account>` (versioned, SSE-KMS, **no Bucket Key** — required by the KMS encryption-context condition, public access blocked, TLS-only), state KMS key + alias, OIDC provider, plan role, apply role (two policies), state policies, permissions boundary `adpilot-staging-boundary`.
+* **envs/staging** (first apply by a human, later by `deploy-staging`): VPC/subnets/NAT/endpoints/flow logs, ALB + ACM + WAF + Route 53 records, ECS cluster/services/task definitions/roles (under `/adpilot/staging/` with the boundary), RDS PostgreSQL 17 (encrypted, private, deletion protection, backups 7 d, managed master secret), Valkey, S3 buckets, ECR repositories, KMS `data` + `credentials` keys, Secrets Manager secrets (write-only values), CloudWatch log groups + alarms, SNS, budget, the GitHub deploy role. State locking: S3 lock file (`use_lockfile`), no DynamoDB.
+
+### D. Information only the owner can supply
+AWS account id · staging domain and Route 53 zone id · alarm e-mail · who approves staging
+deployments (default: the owner) · approval of the first `terraform apply` (bootstrap and staging).
+
+## 4. Ordered path to the first deployment
+| # | Action | Who | Touches AWS | Evidence it worked |
+|---|---|---|---|---|
+| 1 | `scripts/github-staging-foundation.sh check <sha>` then `create-main <sha>` | owner | no | `verify` shows default branch `main` |
+| 2 | `protect-main`, `staging-env` | owner | no | `verify` |
+| 3 | `trusted-branch` | owner | no | `verify` |
+| 4 | Actions → `oidc-subject-check` on `main` (approve the environment job) | owner | no | printed `sub` values equal §2 |
+| 5 | `scripts/validate-iam-policies.sh render … && … validate` with the admin session (read-only Access Analyzer) | owner | read-only API | no ERROR / SECURITY_WARNING |
+| 6 | Review `terraform plan` of `bootstrap`, then **approve** its apply | owner | **creates** IAM/S3/KMS | `terraform output` |
+| 7 | Set the AWS role variables from the outputs | owner | no | `verify` |
+| 8 | Push/merge to `main` → `terraform` / `plan-staging` runs with the plan role | CI | read-only | green job, plan in summary — **first real proof the plan role works** |
+| 9 | Review that plan; first `envs/staging` apply with `desired_count=0` (human, admin session) | owner | **creates** billable resources | apply output |
+| 10 | `deploy-staging` with `run_db_bootstrap=true` (and `apply_infra_changes=true` only after reviewing the guard's plan) | owner | yes | smoke checks, healthy services |
+
+## 5. Watch list for the first real plan/apply (not verifiable offline)
+* IAM read actions derived from AWS provider v6.74 source: S3 bucket refresh = `HeadBucket` (→ `s3:ListBucket`, now granted on staging buckets); OIDC data source looked up by ARN (no `iam:ListOpenIDConnectProviders`); write-only secret versions refresh via `ListSecretVersionIds` (the plan role has **no** `GetSecretValue`). Role tags come from `GetRole` — if a plan reports `iam:ListRoleTags` denied, add exactly that action to the IAM read statements.
+* KMS encryption-context condition on the state key (object ARN under `staging/`).
+* RDS: `db-bootstrap` as the RDS master user (no superuser), `rds.force_ssl`, PG 17 grants.
+* CloudWatch EMF extraction from the worker log group; queue alarms.
+
+## 6. Definition of done for M0 (tracker)
+| # | Criterion | Status |
+|---|---|---|
+| 1 | Protected trusted branch | prepared (script), not applied |
+| 2 | `staging` environment restricted | prepared (script), not applied |
+| 3 | OIDC trust verified against the real repository/environment | **not verified** (needs step 4) |
+| 4 | AWS bootstrap prerequisites | missing (§3 B, D) |
+| 5 | Real AWS `terraform plan` | not run |
+| 6 | Human review/approval of Terraform changes | process ready (guard in `deploy-staging`) |
+| 7 | Staging deployed | no |
+| 8 | Containers start, health checks pass | no |
+| 9 | Migrations on RDS | no |
+| 10 | Multi-tenant isolation in staging | no |
+| 11 | KMS encryption with the **AWS-backed** provider | **blocked: no AWS KMS key provider exists in code** (`ADP_KMS_PROVIDER=unavailable` fails closed) — needs an implementation decision |
+| 12 | Worker processing and recovery on AWS | no |
+| 13 | CloudWatch logs, metrics, alarms | no |
+| 14 | No unresolved critical issue | open items: Keycloak Guava HIGH (Q-22), 53 unfixed backend base-image HIGH, MinIO local image |

@@ -68,6 +68,9 @@ services (RDS, NAT and ALB keep costing). The budget alarm defaults to 300 USD.
 * The **environment subject does not contain the ref**. It is only as strong as the GitHub
   environment `staging`: required reviewers **and** deployment branches restricted to the trusted
   branch. The deploy workflow additionally refuses any other ref.
+* **Deploys never apply unreviewed infrastructure changes**: `deploy-staging` first plans with the
+  current image tags; any remaining diff is shown in the job summary and stops the run unless it is
+  re-run with `apply_infra_changes=true`.
 * **Escalation guards on the apply role**: roles it creates must live under `/adpilot/staging/` and
   carry the boundary `adpilot-staging-boundary` (no IAM writes, staging-scoped data access,
   PassRole only to ECS tasks); it cannot remove boundaries, attach anything but
@@ -86,23 +89,25 @@ services (RDS, NAT and ALB keep costing). The budget alarm defaults to 300 USD.
   Confirm with `oidc-subject-check` before bootstrap; set `github_subject_format = "legacy"` only if
   the issued `sub` says so.
 
-## Before bootstrap (GitHub admin, manual — cannot be verified from this repository)
-1. Create the trusted branch (recommended `main`) from the reviewed state, make it the **default
-   branch**, and protect it: pull request with ≥ 1 approval, no force push, no deletion, the `ci`
-   jobs as required status checks (`terraform` is path-filtered — make it required only if the
-   filter is removed, otherwise unrelated PRs would wait forever). Today the only branch is `claude/bold-hopper-9hx02l` (unprotected) —
-   it must **not** be the trusted branch.
-2. Create environment **`staging`** (Settings → Environments):
-   * **Required reviewers**: at least one person other than the author; enable *Prevent self-review*.
-   * **Deployment branches and tags** → *Selected branches and tags* → add exactly the trusted
-     branch (e.g. `main`); no patterns, no tags.
-   * Optional: *Wait timer* for deploys; no environment secrets are needed (OIDC only).
-   Until this exists, nothing can reach AWS: every job with `id-token: write` is skipped while
-   `TRUSTED_BRANCH` is unset (`scripts/check-workflow-trust.py` enforces this in CI).
-3. Repository variable `TRUSTED_BRANCH` = that branch name.
-4. Run **Actions → oidc-subject-check** on the trusted branch; confirm both printed `sub` values equal
-   `terraform output github_subjects` after bootstrap (or the module test values).
-5. Render and validate the IAM documents with an admin profile (read-only API):
+## Before bootstrap (GitHub owner — this session cannot change these settings)
+Run `scripts/github-staging-foundation.sh` with your own admin `gh` login; every step is listed in
+[STAGING_READINESS.md](STAGING_READINESS.md) §3 A / §4 with its exact payload (`show`).
+
+1. `check <sha>` / `create-main <sha>`: create `main` at a commit whose 9 required checks are green
+   and make it the default branch. `claude/*` branches stay untouched and are never trusted.
+2. `protect-main`: ruleset on `main` — pull request required (**0 approvals**, so a single maintainer
+   can merge), required checks `backend`, `frontend`, `e2e`, `security`, `workflow-lint`,
+   `images (backend|web|keycloak)`, `static` (from the GitHub Actions app only), branch up to date,
+   no force push, no deletion, no bypass. (`terraform` has no path filter any more, so `static` can
+   be required.)
+3. `staging-env`: environment **`staging`** — required reviewer = owner, *prevent self-review*
+   **off** (otherwise a sole maintainer could never deploy; the approval is still an explicit manual
+   step), deployment branches = `main` only, no secrets.
+4. `trusted-branch`: repository variable `TRUSTED_BRANCH=main`. Until then every job with
+   `id-token: write` is skipped (`scripts/check-workflow-trust.py` enforces the gate in CI).
+5. Actions → **oidc-subject-check** on `main`; the printed `sub` values must equal
+   STAGING_READINESS.md §2.
+6. Render and validate the IAM documents with an admin session (read-only API):
    `scripts/validate-iam-policies.sh render <account> adpilot-tfstate-<account> <zone-id> main` then
    `scripts/validate-iam-policies.sh validate` — must report no ERROR/SECURITY_WARNING.
 

@@ -1,8 +1,11 @@
 # Role assumed by the deploy workflow (GitHub OIDC, environment "staging"): push images and
 # run the one-off migrate / db-bootstrap tasks. Service updates are done by Terraform
 # (apply role from ../../bootstrap), so the task definitions stay the single source of truth.
+# Looked up by ARN, not by URL: the URL lookup calls iam:ListOpenIDConnectProviders (AWS provider
+# v6 openid_connect_provider_data_source.go), which neither CI role has; by ARN it needs only
+# iam:GetOpenIDConnectProvider and still fails the plan if bootstrap has not created the provider.
 data "aws_iam_openid_connect_provider" "github" {
-  url = "https://token.actions.githubusercontent.com"
+  arn = "arn:${local.partition}:iam::${local.account_id}:oidc-provider/token.actions.githubusercontent.com"
 }
 
 module "github_subjects" {

@@ -162,18 +162,12 @@ locals {
           Condition = local.region_condition
         },
         {
-          # The AWS provider refreshes aws_secretsmanager_secret_version via GetSecretValue
-          # (values are write-only in configuration, but the read call is still made).
-          Sid       = "RefreshStagingSecretVersions"
-          Effect    = "Allow"
-          Action    = "secretsmanager:GetSecretValue"
-          Resource  = "arn:${local.partition}:secretsmanager:${var.region}:${local.account_id}:secret:adpilot-staging/*"
-          Condition = local.region_condition
-        },
-        {
-          Sid      = "StagingBucketMetadataOnly" # bucket ARNs only → no object reads
+          # Bucket ARNs only → no object reads. s3:ListBucket is required because the provider's
+          # bucket refresh starts with HeadBucket (AWS provider v6 s3/bucket.go findBucket); it
+          # reveals object keys of staging buckets, never object contents.
+          Sid      = "StagingBucketMetadataOnly"
           Effect   = "Allow"
-          Action   = ["s3:GetBucket*", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:GetAccelerateConfiguration", "s3:GetReplicationConfiguration"]
+          Action   = ["s3:ListBucket", "s3:GetBucket*", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:GetAccelerateConfiguration", "s3:GetReplicationConfiguration"]
           Resource = "arn:${local.partition}:s3:::adpilot-staging-*"
         },
         {

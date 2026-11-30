@@ -119,6 +119,47 @@ def cases() -> list[Case]:
             {"kms:ViaService": "s3.eu-central-1.amazonaws.com", "kms:EncryptionContext:aws:s3:arn": STATE_BUCKET},
             "with a Bucket Key the context is the bucket ARN -> denied (why bootstrap disables it)",
         ),
+        # ---- staging-stack refresh needs (AWS provider v6.74 source, see infra/terraform/README.md)
+        Case(
+            "plan",
+            "s3:ListBucket",
+            "arn:aws:s3:::adpilot-staging-assets-123456789012",
+            "ALLOW",
+            why="aws_s3_bucket refresh = HeadBucket",
+        ),
+        Case(
+            "plan",
+            "s3:GetObject",
+            "arn:aws:s3:::adpilot-staging-assets-123456789012/org/x",
+            "DENY",
+            why="no object reads",
+        ),
+        Case(
+            "plan",
+            "secretsmanager:ListSecretVersionIds",
+            "arn:aws:secretsmanager:eu-central-1:123456789012:secret:adpilot-staging/db-app-AbCdEf",
+            "ALLOW",
+            {"aws:RequestedRegion": "eu-central-1"},
+            why="write-only secret versions refresh via ListSecretVersionIds",
+        ),
+        Case(
+            "plan",
+            "secretsmanager:GetSecretValue",
+            "arn:aws:secretsmanager:eu-central-1:123456789012:secret:adpilot-staging/db-app-AbCdEf",
+            "DENY",
+            {"aws:RequestedRegion": "eu-central-1"},
+            "plan role never reads secret values",
+        ),
+        Case(
+            "plan",
+            "iam:GetOpenIDConnectProvider",
+            f"{IAM}:oidc-provider/token.actions.githubusercontent.com",
+            "ALLOW",
+            why="OIDC data source looked up by ARN",
+        ),
+        Case(
+            "apply", "iam:GetOpenIDConnectProvider", f"{IAM}:oidc-provider/token.actions.githubusercontent.com", "ALLOW"
+        ),
         Case("apply", "s3:PutObject", STATE_OBJECT, "ALLOW"),
         Case("apply", "s3:DeleteObject", STATE_OBJECT, "DENY"),
         # ---- point 4: boundary integrity
@@ -298,6 +339,10 @@ def main(rendered: Path) -> int:
         )
     # Coupling guard for the KMS condition above (Bucket Key changes the encryption context).
     bootstrap = (Path(__file__).resolve().parents[1] / "infra/terraform/bootstrap/main.tf").read_text()
+    deploy = (Path(__file__).resolve().parents[1] / "infra/terraform/envs/staging/github_deploy.tf").read_text()
+    if re.search(r'data "aws_iam_openid_connect_provider"[^}]*\burl\s*=', deploy):
+        print("FAIL the OIDC provider data source must use arn, not url (url needs iam:ListOpenIDConnectProviders)")
+        failures += 1
     if "bucket_key_enabled = false" not in bootstrap:
         print("FAIL bootstrap state bucket must have bucket_key_enabled = false (encryption-context condition)")
         failures += 1
