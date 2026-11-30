@@ -1,5 +1,8 @@
 # syntax=docker/dockerfile:1.7
-FROM public.ecr.aws/docker/library/node:22-alpine AS build
+# Official Docker images via a mirror. Default ECR Public (AWS); CI passes mirror.gcr.io/library
+# because anonymous ECR Public pulls from shared GitHub runner IPs hit its data limit (429).
+ARG BASE_REGISTRY=public.ecr.aws/docker/library
+FROM ${BASE_REGISTRY}/node:22-alpine AS build
 RUN corepack enable
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -8,7 +11,7 @@ COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm build
 
-FROM public.ecr.aws/docker/library/node:22-alpine
+FROM ${BASE_REGISTRY}/node:22-alpine
 # The runtime only needs `node server.js`: apply OS patches and drop npm/corepack,
 # whose bundled dependencies are the main source of scanner findings.
 RUN apk upgrade --no-cache \

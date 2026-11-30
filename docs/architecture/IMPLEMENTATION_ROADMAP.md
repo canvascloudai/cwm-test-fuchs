@@ -53,21 +53,38 @@ Why first: every invariant (tenant isolation, audit, idempotent jobs, encrypted 
 
 Explicitly **not** in M0: real ad platform calls, real LLM calls in CI, billing.
 
-## 2a. M0 status (2026-11-30)
+## 2a. M0 status (updated 2026-11-30, after Q-14/Q-01 decisions)
 
-| # | Deliverable | Status |
+**Verdict: M0 functionality is complete and verified locally and in CI; M0 is NOT fully closed** because
+the staging environment has not been applied (no AWS account access yet — Q-21).
+
+### Done and verified
+| # | Deliverable | Evidence |
 |---|---|---|
-| 1 | Monorepo + CI static gates | Done — `.github/workflows/ci.yml` (ruff, mypy strict, import-linter, OpenAPI drift, ESLint, tsc, vitest, build, e2e, secret scan, dependency audits) |
-| 2 | Compose stack, `make dev` | Done — `infra/compose/docker-compose.yml`, `Makefile` |
-| 3 | Alembic baseline with roles, RLS, audit chain, workflow tables, Procrastinate schema | Done |
-| 4 | Tenant context (HTTP, DB hook, jobs), fail-closed | Done |
-| 5 | `access.authorize` + seeded system roles | Done |
-| 6 | Next.js BFF login/logout, Redis sessions, `/api` proxy with CSRF/Origin, org selector, nav shell | Done — verified by browser E2E against Keycloak |
-| 7 | Workflow engine v0 + demo workflow with ADK agent on fake model | Done — incl. SIGKILL crash recovery test |
-| 8 | Envelope encryption, SSRF-safe fetch | Done (local key provider; AWS KMS provider lands with M4 integrations) |
-| 9 | Tenant isolation suite + schema lint (blocking) | Done — OpenAPI-driven sweep over every org-scoped endpoint |
-| 10 | Staging via Terraform | **Not done** — blocked by Q-14 (cloud provider) and cloud credentials; no unvalidated IaC was written |
-| 11 | Spike reports Q-03, Q-04 | Done — `spikes/` |
+| 1 | Monorepo + CI gates | `ci.yml`: ruff, mypy --strict, import-linter, OpenAPI drift, ESLint, tsc, vitest, build, browser E2E, secret scan, dependency audits, image builds + Trivy |
+| 2 | Compose stack, `make dev` | `infra/compose/` |
+| 3 | Baseline schema: RLS (forced) on every tenant table, composite FKs, audit hash chain, workflow tables, Procrastinate | migrations 0001–0004; schema lint tests |
+| 4 | Tenant context (HTTP, DB hook, jobs), fail-closed | isolation suite incl. OpenAPI-driven sweep over every org-scoped endpoint |
+| 5 | `access.authorize`, system roles | seed-vs-code test |
+| 6 | BFF login/logout, Redis sessions, CSRF/Origin, org shell | browser E2E against Keycloak 26.8.2 |
+| 7 | Workflow engine: start/step/wait/signal/cancel/retry, **pause/resume** | 89 backend tests incl. SIGKILL crash recovery |
+| 8 | Envelope encryption (local provider), SSRF-safe fetch | unit tests |
+| 9 | **Nonce-based CSP** | E2E asserts zero violations; negative test confirmed blocking |
+| 10 | **Docker image builds in CI** (backend, web, Keycloak) with non-root smoke tests and Trivy gates | `ci.yml` images matrix |
+| 11 | **Queue load test** | `spikes/loadtest-queue-2026-11-30.md` (shared 4-vCPU host — re-run on staging) |
+| 12 | **RDS-compatible role model** (no BYPASSRLS) | ADR-0019; bootstrap runs as a non-superuser admin in every test run |
+| 13 | Fixes found during M0 hardening: first-login race (HTTP 500), timestamptz binding, prerendered 404 under CSP, untracked `public/` in images | regression tests / CI |
+
+### Outstanding (not complete)
+| Item | Status | Blocked by |
+|---|---|---|
+| **Staging on AWS** | Terraform written, `validate` + Trivy IaC scan clean, **never planned or applied**; `deploy-staging.yml` never run | Q-21: AWS account, Route 53 zone, GitHub `staging` environment |
+| Load test on staging (Fargate + RDS) | not run | staging |
+| AWS KMS key provider in code (credentials encryption) | not implemented (local provider only; production refuses it) | planned with M4 integrations |
+| OTel traces on AWS (ADOT → X-Ray) | not implemented; logs/metrics/alarms are in Terraform | follow-up |
+| Email delivery of invitations | not implemented (link shown once) | M1/M2 |
+| `actionlint` for workflows | not run (tool download not permitted in the build sandbox) | add to CI |
+| Keycloak upstream HIGH finding (Guava in 26.8.2) | reported, not gated | upstream patch (Q-22) |
 
 ## 3. Release strategy
 

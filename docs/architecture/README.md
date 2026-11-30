@@ -60,6 +60,7 @@ ADPILOT is a multi-tenant, AI-assisted advertising operations SaaS for digital m
 | [0017](adr/0017-provider-abstraction.md) | Capability-based advertising provider abstraction | Accepted |
 | [0018](adr/0018-rejected-infrastructure.md) | Rejected/deferred: Kubernetes, Kafka/Redpanda, Neo4j, dedicated vector DB | Accepted |
 | [0019](adr/0019-rds-compatible-role-model.md) | Database role model without BYPASSRLS (Amazon RDS compatible) | Accepted |
+| [0020](adr/0020-ai-data-classification-gate.md) | AI data-classification gate in the model router (enforces Q-08) | Accepted (M1 step 1) |
 
 ## Conventions used in these documents
 

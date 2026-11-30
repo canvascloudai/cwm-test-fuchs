@@ -106,6 +106,8 @@ jobs:
           push: false
           load: true
           tags: adpilot-${{ matrix.name }}:ci
+          build-args: |
+            BASE_REGISTRY=mirror.gcr.io/library
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
       - name: Smoke test (runs as non-root)
