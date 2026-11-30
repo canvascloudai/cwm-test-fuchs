@@ -636,7 +636,7 @@ def upgrade() -> None:
     )
 
     # ------------------------------------------- SECURITY DEFINER entry points
-    # Owned by the BYPASSRLS ops role; each one is narrowly scoped and re-checks
+    # Owned by the ops role (cross-tenant via platform_ops_all); each one is narrowly scoped and re-checks
     # the caller identity from the transaction context.
     op.execute(
         rf"""
@@ -696,9 +696,28 @@ def upgrade() -> None:
     """
     )
 
+    # ----------------------------------------------------- platform-ops access
+    # The ops role has NO BYPASSRLS (not grantable on Amazon RDS). It gets full access
+    # through an explicit permissive policy on every RLS table instead; SECURITY DEFINER
+    # functions owned by it therefore see across tenants. Runtime roles never get this.
+    # tests/integration/test_schema_lint.py enforces the policy on every future table.
+    op.execute(
+        f"""
+    DO $$ DECLARE t record; BEGIN
+        FOR t IN SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                  WHERE n.nspname = 'app' AND c.relkind IN ('r', 'p') AND c.relrowsecurity
+                    AND NOT c.relispartition
+        LOOP
+            EXECUTE format('CREATE POLICY platform_ops_all ON app.%I TO {OPS} USING (true) WITH CHECK (true)',
+                           t.relname);
+        END LOOP;
+    END $$;
+    """
+    )
+
     # ------------------------------------------------------------ seed roles
     # System roles have organization_id NULL, which no tenant policy admits on write;
-    # seed as the BYPASSRLS ops role (the migrator is a member).
+    # seed as the ops role (platform_ops_all policy; the migrator is a member).
     op.execute(f"SET LOCAL ROLE {OPS}")
     for role_id, key, scope, perms in SYSTEM_ROLES:
         name = key.replace("_", " ").title()

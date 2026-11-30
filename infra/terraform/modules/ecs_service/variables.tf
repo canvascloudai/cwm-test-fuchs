@@ -1,0 +1,158 @@
+variable "name" {
+  description = "Service name, e.g. adpilot-staging-api."
+  type        = string
+}
+
+variable "cluster_arn" {
+  type = string
+}
+
+variable "image" {
+  description = "Full image reference (repository:tag or @digest)."
+  type        = string
+}
+
+variable "command" {
+  type    = list(string)
+  default = null
+}
+
+variable "cpu" {
+  type = number
+}
+
+variable "memory" {
+  type = number
+}
+
+variable "cpu_architecture" {
+  type    = string
+  default = "X86_64"
+}
+
+variable "environment" {
+  description = "Plain (non-secret) environment variables."
+  type        = map(string)
+  default     = {}
+}
+
+variable "secrets" {
+  description = "Env var name → Secrets Manager valueFrom (ARN, optionally with :json-key::)."
+  type        = map(string)
+  default     = {}
+}
+
+variable "secret_arns" {
+  description = "Secret ARNs the execution role may read (the base ARNs of `secrets`)."
+  type        = list(string)
+  default     = []
+}
+
+variable "secrets_kms_key_arns" {
+  type    = list(string)
+  default = []
+}
+
+variable "task_role_policy_json" {
+  description = "Inline policy for the task (application) role; null = no AWS permissions."
+  type        = string
+  default     = null
+}
+
+variable "subnet_ids" {
+  type = list(string)
+}
+
+variable "security_group_ids" {
+  type = list(string)
+}
+
+variable "desired_count" {
+  type    = number
+  default = 1
+}
+
+variable "is_service" {
+  description = "false = only a task definition (one-off tasks such as migrations)."
+  type        = bool
+  default     = true
+}
+
+variable "container_port" {
+  type    = number
+  default = null
+}
+
+variable "extra_ports" {
+  description = "Additional container ports (e.g. a management/health port)."
+  type        = list(number)
+  default     = []
+}
+
+variable "target_group_arn" {
+  type    = string
+  default = null
+}
+
+variable "health_check_grace_period_seconds" {
+  type    = number
+  default = 60
+}
+
+variable "service_connect_namespace_arn" {
+  type    = string
+  default = null
+}
+
+variable "service_connect_server" {
+  description = "Expose this service in Service Connect under this DNS name (null = client only)."
+  type        = string
+  default     = null
+}
+
+variable "capacity_provider" {
+  type    = string
+  default = "FARGATE"
+  validation {
+    condition     = contains(["FARGATE", "FARGATE_SPOT"], var.capacity_provider)
+    error_message = "FARGATE or FARGATE_SPOT."
+  }
+}
+
+variable "readonly_root_filesystem" {
+  type    = bool
+  default = true
+}
+
+variable "writable_paths" {
+  description = "Container paths backed by ephemeral task storage when the root FS is read-only."
+  type        = list(string)
+  default     = ["/tmp"]
+}
+
+variable "container_health_check" {
+  description = "Command for the container health check (CMD-SHELL form) or null."
+  type        = string
+  default     = null
+}
+
+variable "log_retention_days" {
+  type    = number
+  default = 30
+}
+
+variable "logs_kms_key_arn" {
+  type = string
+}
+
+variable "enable_execute_command" {
+  description = "ECS Exec for break-glass debugging (audited via CloudTrail). Off by default."
+  type        = bool
+  default     = false
+}
+
+variable "stop_timeout" {
+  description = "Seconds between SIGTERM and SIGKILL (workers need time to finish a step)."
+  type        = number
+  default     = 30
+}

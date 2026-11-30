@@ -30,6 +30,25 @@ def test_every_tenant_table_has_forced_rls_and_policy(superuser_conn) -> None:  
         assert policies >= 1, f"{table}: no RLS policy"
 
 
+def test_no_adpilot_role_has_bypassrls_or_superuser(superuser_conn) -> None:  # type: ignore[no-untyped-def]
+    """Amazon RDS cannot grant BYPASSRLS; the design must not depend on it anywhere."""
+    rows = superuser_conn.execute(
+        "SELECT rolname FROM pg_roles WHERE rolname IN ('adpilot_migrator', 'adpilot_app', 'adpilot_platform_ops') "
+        "AND (rolsuper OR rolbypassrls)"
+    ).fetchall()
+    assert rows == []
+
+
+def test_every_rls_table_has_platform_ops_policy(superuser_conn) -> None:  # type: ignore[no-untyped-def]
+    rows = superuser_conn.execute(
+        """SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'app' AND c.relkind IN ('r','p') AND c.relrowsecurity AND NOT c.relispartition
+             AND NOT EXISTS (SELECT 1 FROM pg_policies p WHERE p.schemaname = 'app' AND p.tablename = c.relname
+                             AND p.policyname = 'platform_ops_all' AND p.roles = '{adpilot_platform_ops}')"""
+    ).fetchall()
+    assert rows == [], f"tables missing platform_ops_all: {rows}"
+
+
 def test_all_app_tables_have_rls(superuser_conn) -> None:  # type: ignore[no-untyped-def]
     rows = superuser_conn.execute(
         """SELECT c.relname, c.relrowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace

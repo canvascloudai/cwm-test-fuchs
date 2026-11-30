@@ -1,0 +1,9 @@
+# Copy to terraform.tfvars (git-ignored). No secrets belong here.
+aws_account_id  = "123456789012"
+domain_name     = "staging.adpilot.example"
+route53_zone_id = "Z0123456789ABCDEFGHIJ"
+alarm_email     = "ops@adpilot.example"
+
+# Set by the deploy workflow; leave as is for the very first apply.
+# app_image_tag      = "<git-sha>"
+# keycloak_image_tag = "<git-sha>"

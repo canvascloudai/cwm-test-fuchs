@@ -43,25 +43,23 @@ def database() -> str:
             (db,),
         )
         conn.execute(f'DROP DATABASE IF EXISTS "{db}"')
-    subprocess.run(
-        [
-            "psql",
-            url,
-            "-q",
-            "-v",
-            "migrator_password=migrator",
-            "-v",
-            "app_password=app",
-            "-v",
-            "ops_password=ops",
-            "-v",
-            f"dbname={db}",
-            "-f",
-            str(REPO / "infra" / "db" / "bootstrap.sql"),
-        ],
-        check=True,
+    # Run the bootstrap as a NON-superuser admin with only CREATEROLE/CREATEDB — the
+    # privileges of the Amazon RDS master user — so every test run proves RDS compatibility.
+    with psycopg.connect(url, autocommit=True) as conn:
+        if conn.execute("SELECT 1 FROM pg_roles WHERE rolname = 'adpilot_bootstrap_admin'").fetchone() is None:
+            conn.execute("CREATE ROLE adpilot_bootstrap_admin LOGIN CREATEROLE CREATEDB PASSWORD 'bootstrap'")
+        for role in ("adpilot_migrator", "adpilot_app", "adpilot_platform_ops"):
+            # Roles left over from earlier runs: give the admin what their creator would hold.
+            if conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,)).fetchone():
+                conn.execute(f"GRANT {role} TO adpilot_bootstrap_admin WITH ADMIN OPTION")
+    admin = url.replace("postgres:postgres@", "adpilot_bootstrap_admin:bootstrap@", 1)
+    result = subprocess.run(
+        ["psql", admin, "-q", "-v", "migrator_password=migrator", "-v", "app_password=app",
+         "-v", "ops_password=ops", "-v", f"dbname={db}", "-f", str(REPO / "infra" / "db" / "bootstrap.sql")],
         capture_output=True,
+        text=True,
     )
+    assert result.returncode == 0, f"bootstrap.sql failed as restricted (RDS-like) admin: {result.stderr}"
     subprocess.run(
         ["uv", "run", "--no-sync", "alembic", "upgrade", "head"],
         cwd=BACKEND,
