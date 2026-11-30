@@ -34,6 +34,8 @@ def database() -> str:
     try:
         psycopg.connect(url, connect_timeout=3).close()
     except psycopg.OperationalError:
+        if os.environ.get("ADP_TEST_REQUIRE_DB") == "1":  # CI: a missing DB must fail, never skip
+            pytest.fail("PostgreSQL not available but ADP_TEST_REQUIRE_DB=1")
         pytest.skip("PostgreSQL not available (set ADP_TEST_ADMIN_URL)")
     with psycopg.connect(url, autocommit=True) as conn:
         conn.execute(

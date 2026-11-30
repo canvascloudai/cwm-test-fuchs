@@ -51,6 +51,7 @@ class RunOut(BaseModel):
     input: dict[str, Any]
     error: dict[str, Any] | None
     cancel_requested_at: datetime | None
+    paused_at: datetime | None
     created_at: datetime
     finished_at: datetime | None
     steps: list[StepOut] = []
@@ -142,6 +143,22 @@ async def cancel(run_id: uuid.UUID, scope: OrgScopeDep) -> dict[str, str]:
     await scope.session.commit()  # make the request visible before touching the queue
     await engine.cancel_jobs(job_ids)
     return {"status": run.status}
+
+
+@router.post("/workflow-runs/{run_id}/pause", response_model=RunOut)
+async def pause(run_id: uuid.UUID, scope: OrgScopeDep) -> RunOut:
+    run = await _visible_run(scope, run_id)
+    scope.grants.require(_start_permission(run), run.client_id)
+    await engine.pause(scope.session, run, scope.principal.user_id)
+    return RunOut.model_validate(run)
+
+
+@router.post("/workflow-runs/{run_id}/resume", response_model=RunOut)
+async def resume(run_id: uuid.UUID, scope: OrgScopeDep) -> RunOut:
+    run = await _visible_run(scope, run_id)
+    scope.grants.require(_start_permission(run), run.client_id)
+    await engine.resume(scope.session, run)
+    return RunOut.model_validate(run)
 
 
 @router.post("/workflow-runs/{run_id}/steps/{step_key}/retry", response_model=StepOut, status_code=202)

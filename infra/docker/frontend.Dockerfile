@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-FROM node:22-alpine AS build
+FROM public.ecr.aws/docker/library/node:22-alpine AS build
 RUN corepack enable
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -8,8 +8,13 @@ COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm build
 
-FROM node:22-alpine
-RUN addgroup -S adpilot && adduser -S -G adpilot -u 10001 adpilot
+FROM public.ecr.aws/docker/library/node:22-alpine
+# The runtime only needs `node server.js`: apply OS patches and drop npm/corepack,
+# whose bundled dependencies are the main source of scanner findings.
+RUN apk upgrade --no-cache \
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+              /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn* /usr/local/bin/yarn* \
+    && addgroup -S adpilot && adduser -S -G adpilot -u 10001 adpilot
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
 COPY --from=build --chown=adpilot:adpilot /app/.next/standalone ./

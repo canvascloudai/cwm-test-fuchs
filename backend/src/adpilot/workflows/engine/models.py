@@ -29,6 +29,8 @@ class WorkflowRun(Base):
     idempotency_key: Mapped[str]
     started_by: Mapped[uuid.UUID | None]
     cancel_requested_at: Mapped[datetime | None]
+    paused_at: Mapped[datetime | None]
+    paused_by: Mapped[uuid.UUID | None]
     created_at: Mapped[datetime] = mapped_column(server_default=text("now()"))
     updated_at: Mapped[datetime] = mapped_column(server_default=text("now()"))
     finished_at: Mapped[datetime | None]

@@ -8,7 +8,8 @@ const securityHeaders = [
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
-  // A nonce-based script CSP is added with the proxy in M1 (SECURITY_ARCHITECTURE.md §7).
+  // Baseline for every response (incl. /api and /auth handlers). Pages additionally get the
+  // full nonce-based policy from src/proxy.ts; browsers enforce the intersection.
   { key: "Content-Security-Policy", value: "frame-ancestors 'none'; object-src 'none'; base-uri 'none'" },
 ];
 

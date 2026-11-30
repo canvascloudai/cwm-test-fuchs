@@ -8,6 +8,10 @@ Guarantees:
   expected attempt is skipped.
 * A crash mid-step leaves the step `running`; Procrastinate's stalled-job recovery
   re-delivers it and the handler re-executes (handlers must be idempotent).
+* Pause: no new step starts while a run is paused. A job delivered for a paused run
+  parks its step (`pending`, no job). A step already in flight finishes and its
+  output is recorded; its successor is created but parked. Resume enqueues exactly
+  the parked steps. Signals are refused while paused; cancel is always allowed.
 """
 
 from __future__ import annotations
@@ -51,6 +55,20 @@ async def _enqueue(session: AsyncSession, spec: StepSpec, step: WorkflowStep, de
         schedule_in_seconds=delay_s,
         step_id=str(step.id),
     )
+
+
+async def _schedule(
+    session: AsyncSession, run: WorkflowRun, spec: StepSpec, step: WorkflowStep, delay_s: int | None = None
+) -> None:
+    """Enqueue unless the run is paused; paused steps are parked (job_id NULL) for resume()."""
+    if run.paused_at is not None:
+        step.job_id = None
+        return
+    await _enqueue(session, spec, step, delay_s)
+
+
+def _set_active_status(run: WorkflowRun, status: str) -> None:
+    run.status = "paused" if run.paused_at is not None else status
 
 
 async def start(
@@ -123,7 +141,7 @@ async def _advance(
 ) -> None:
     next_key = spec.resolve_next(output)
     if next_key is None:
-        run.status, run.finished_at = "succeeded", _now()
+        run.status, run.finished_at, run.paused_at = "succeeded", _now(), None
         await audit.record(session, "workflow.succeeded", "workflow_run", run.id, client_id=run.client_id)
         return
     next_spec = definition.step(next_key)
@@ -132,7 +150,7 @@ async def _advance(
     )
     session.add(step)
     await session.flush()
-    await _enqueue(session, next_spec, step)
+    await _schedule(session, run, next_spec, step)
 
 
 async def _lock(session: AsyncSession, step_id: uuid.UUID) -> tuple[WorkflowStep, WorkflowRun] | None:
@@ -148,7 +166,7 @@ async def _lock(session: AsyncSession, step_id: uuid.UUID) -> tuple[WorkflowStep
 
 
 def _cancel_in_tx(run: WorkflowRun, step: WorkflowStep | None) -> None:
-    run.status, run.finished_at = "cancelled", _now()
+    run.status, run.finished_at, run.paused_at = "cancelled", _now(), None
     if step is not None and step.status not in ("succeeded", "failed"):
         step.status, step.finished_at = "cancelled", _now()
 
@@ -168,6 +186,11 @@ async def execute_step(step_id: uuid.UUID) -> None:
             return
         if run.cancel_requested_at is not None or run.status == "cancelled":
             _cancel_in_tx(run, step)
+            return
+        if run.paused_at is not None:
+            # Park the step; resume() re-enqueues it. Covers re-delivery of a crashed step too.
+            step.status, step.job_id = "pending", None
+            log.info("workflow.step_parked_paused", step_id=str(step_id))
             return
         definition = get_definition(run.definition_key, run.definition_version)
         spec = definition.step(step.step_key)
@@ -196,10 +219,10 @@ async def execute_step(step_id: uuid.UUID) -> None:
         if spec.kind == "wait":
             assert spec.wait_key is not None
             step.status, step.wait_key, step.started_at = "waiting", spec.wait_key(sc), _now()
-            run.status = "waiting"
+            _set_active_status(run, "waiting")
             return
         step.status, step.started_at = "running", step.started_at or _now()
-        run.status = "running"
+        _set_active_status(run, "running")
 
     # --- run handler outside any transaction ---------------------------------
     assert spec.handler is not None
@@ -245,9 +268,9 @@ async def execute_step(step_id: uuid.UUID) -> None:
             )
             session.add(retry)
             await session.flush()
-            await _enqueue(session, spec, retry, delay_s=spec.retry.delay_for(attempt))
+            await _schedule(session, run, spec, retry, delay_s=spec.retry.delay_for(attempt))
             return
-        run.status, run.finished_at = "failed", _now()
+        run.status, run.finished_at, run.paused_at = "failed", _now(), None
         run.error = {"step": spec.key, **step.error}
         await audit.record(
             session,
@@ -267,6 +290,8 @@ async def signal(session: AsyncSession, run: WorkflowRun, step_key: str, payload
             .with_for_update()
         )
     ).scalar_one_or_none()
+    if run.paused_at is not None:
+        raise Conflict("run is paused; resume it first", code="workflow.paused")
     if step is None or run.status != "waiting":
         raise Conflict("run is not waiting on this step", code="workflow.not_waiting")
     definition = get_definition(run.definition_key, run.definition_version)
@@ -294,12 +319,56 @@ async def cancel(session: AsyncSession, run: WorkflowRun) -> list[int]:
         .scalars()
         .all()
     )
-    if run.status in ("pending", "waiting") or all(s.status != "running" for s in steps):
+    running = (
+        await session.execute(
+            select(WorkflowStep.id).where(WorkflowStep.run_id == run.id, WorkflowStep.status == "running")
+        )
+    ).first()
+    if running is None:
         for s in steps:
             s.status, s.finished_at = "cancelled", _now()
-        run.status, run.finished_at = "cancelled", _now()
+        run.status, run.finished_at, run.paused_at = "cancelled", _now(), None
     await audit.record(session, "workflow.cancel_requested", "workflow_run", run.id, client_id=run.client_id)
     return [s.job_id for s in steps if s.job_id is not None]
+
+
+async def pause(session: AsyncSession, run: WorkflowRun, user_id: uuid.UUID | None) -> None:
+    if run.status in TERMINAL_RUN:
+        raise Conflict(f"run is already {run.status}", code="workflow.terminal")
+    if run.paused_at is not None:
+        raise Conflict("run is already paused", code="workflow.already_paused")
+    run.paused_at, run.paused_by, run.status = _now(), user_id, "paused"
+    await audit.record(session, "workflow.paused", "workflow_run", run.id, client_id=run.client_id)
+
+
+async def resume(session: AsyncSession, run: WorkflowRun) -> int:
+    """Clear the pause and enqueue parked steps. Returns the number of steps enqueued."""
+    if run.paused_at is None:
+        raise Conflict("run is not paused", code="workflow.not_paused")
+    if run.cancel_requested_at is not None:
+        raise Conflict("run is being cancelled", code="workflow.cancelling")
+    steps = (
+        (
+            await session.execute(
+                select(WorkflowStep)
+                .where(WorkflowStep.run_id == run.id, WorkflowStep.status.in_(("pending", "waiting", "running")))
+                .with_for_update()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    # status and paused_at change together (ck_workflow_runs_paused_status)
+    run.paused_at, run.paused_by = None, None
+    run.status = "waiting" if any(s.status == "waiting" for s in steps) else "running"
+    definition = get_definition(run.definition_key, run.definition_version)
+    parked = [s for s in steps if s.status == "pending" and s.job_id is None]
+    for step in parked:
+        await _enqueue(session, definition.step(step.step_key), step)
+    await audit.record(
+        session, "workflow.resumed", "workflow_run", run.id, client_id=run.client_id, after={"enqueued": len(parked)}
+    )
+    return len(parked)
 
 
 async def cancel_jobs(job_ids: list[int]) -> None:
@@ -335,7 +404,7 @@ async def retry_step(session: AsyncSession, run: WorkflowRun, step_key: str) -> 
     session.add(step)
     run.status, run.error, run.finished_at = "running", None, None
     await session.flush()
-    await _enqueue(session, definition.step(step_key), step)
+    await _schedule(session, run, definition.step(step_key), step)
     await audit.record(
         session,
         "workflow.step_retried",

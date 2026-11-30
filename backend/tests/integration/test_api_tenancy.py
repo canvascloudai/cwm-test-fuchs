@@ -70,3 +70,15 @@ async def test_invitation_requires_matching_verified_email(client: httpx.AsyncCl
     unverified = make_user("invitee", email_verified=False)
     r = await client.post(f"/v1/invitations/{token}/accept", headers=unverified.headers)
     assert r.status_code == 403
+
+
+async def test_first_login_concurrent_requests_create_one_user(client: httpx.AsyncClient, make_user, superuser_conn) -> None:  # type: ignore[no-untyped-def]
+    """A new user's first page load fires parallel API calls; identity resolution must not race."""
+    import asyncio
+
+    user = make_user()
+    responses = await asyncio.gather(*(client.get("/v1/me", headers=user.headers) for _ in range(8)))
+    assert [r.status_code for r in responses] == [200] * 8
+    assert len({r.json()["id"] for r in responses}) == 1
+    count = superuser_conn.execute("SELECT count(*) FROM app.user_identities WHERE subject = %s", (user.sub,)).fetchone()[0]
+    assert count == 1

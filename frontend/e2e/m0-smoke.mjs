@@ -23,6 +23,9 @@ try {
   // ---------------------------------------------------------------- alice
   const alice = await browser.newContext();
   const page = await alice.newPage();
+  const cspViolations = [];
+  const watchCsp = (p) => p.on("console", (m) => { if (/Content Security Policy|Refused to (execute|load|apply)/i.test(m.text())) cspViolations.push(m.text()); });
+  watchCsp(page);
   await page.goto(BASE);
   await login(page, "alice", "alice-dev-password");
   await page.waitForURL(`${BASE}/select-organization`);
@@ -36,6 +39,10 @@ try {
   assert.ok(!(await page.evaluate(() => document.cookie)).includes("adp_sid"), "session id not readable by JS");
   assert.ok(!JSON.stringify(cookies).includes("eyJ"), "no JWT in any cookie");
   console.log("✓ session cookie is HttpOnly/SameSite=Lax and holds no tokens");
+  const pageResponse = await page.request.get(`${BASE}/select-organization`);
+  const csp = pageResponse.headers()["content-security-policy"] ?? "";
+  assert.match(csp, /script-src 'self' 'nonce-[A-Za-z0-9+/=]+' 'strict-dynamic'/);
+  assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval/);
 
   await page.fill("#org-name", `Acme ${slug}`);
   await page.fill("#org-slug", slug);
@@ -80,6 +87,7 @@ try {
   // ------------------------------------------------------------------ bob
   const bobCtx = await browser.newContext();
   const bob = await bobCtx.newPage();
+  watchCsp(bob);
   await bob.goto(link);
   await login(bob, "bob", "bob-dev-password");
   await bob.waitForURL(/\/invite\//);
@@ -90,6 +98,11 @@ try {
   await bob.goto(`${BASE}/o/${slug}/clients`);
   await bob.waitForSelector("text=No clients you can access yet.");
   console.log("✓ bob joined as member and sees no clients without client access");
+
+  // 404 and foreign orgs render a nonce-protected not-found page (no prerendered pages under CSP)
+  const notFound = await bob.goto(`${BASE}/o/not-my-org-${slug}/overview`);
+  assert.equal(notFound.status(), 404);
+  await bob.waitForSelector("text=Not found");
 
   // planned sections are explicit placeholders
   await bob.goto(`${BASE}/o/${slug}/campaigns`);
@@ -104,6 +117,8 @@ try {
   const status = await page.request.get(`${BASE}/api/v1/me`).then((r) => r.status());
   assert.equal(status, 401);
   console.log("✓ logout destroys the server session");
+  assert.deepEqual(cspViolations, [], `CSP violations: ${cspViolations.join(" | ")}`);
+  console.log("✓ nonce-based CSP enforced with zero violations across the journey");
   console.log("\nM0 smoke test passed");
 } finally {
   await browser.close();

@@ -20,3 +20,12 @@ next-env.d.ts
 .DS_Store
 .idea/
 .vscode/
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+*.tfvars
+!*.tfvars.example
+crash.log

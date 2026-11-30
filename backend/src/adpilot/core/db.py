@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import AsyncIterator
-from typing import Any
+from datetime import datetime
+from typing import Any, ClassVar
 
-from sqlalchemy import event, text
+from sqlalchemy import DateTime, event, text
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Session
@@ -23,7 +24,9 @@ from adpilot.core.tenancy import current_context
 
 
 class Base(DeclarativeBase):
-    pass
+    # All timestamp columns are timestamptz; bind parameters as timestamptz too, so
+    # correctness never depends on the DB session time zone (DATABASE_ARCHITECTURE.md §1).
+    type_annotation_map: ClassVar[dict[Any, Any]] = {datetime: DateTime(timezone=True)}
 
 
 _SET_CONTEXT_SQL = text(
