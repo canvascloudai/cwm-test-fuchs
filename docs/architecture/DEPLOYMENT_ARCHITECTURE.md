@@ -41,7 +41,21 @@ services:
 * Secrets: AWS Secrets Manager → ECS task definition `secrets` → env at start. Non-secret config in SSM Parameter Store/task definition. Local: `.env` (gitignored) + `.env.example` committed.
 * Feature flags: simple DB/ENV-based flags per org (provider enablement, automation mode) — no external flag service in MVP.
 
-## 4. Production topology (proposed, ADR-0013)
+## 4. AWS topology (accepted, ADR-0013 — AWS eu-central-1)
+
+### 4a. Staging as built in Terraform (2026-11-30, **not yet applied**)
+`infra/terraform/envs/staging` implements this section with these staging-specific choices (details,
+costs and runbook in `infra/terraform/README.md`):
+* 2 AZs, **single NAT gateway**, S3 gateway endpoint, no interface endpoints; data subnets without internet route.
+* ALB + ACM + Route 53 (`app.` → web, `auth.` → Keycloak) + AWS WAF; **no CloudFront** yet. The API is not
+  routed on the ALB; web reaches it through **ECS Service Connect** (`http://api:8000`).
+* ECS Fargate services web, api, worker (**Fargate Spot**), Keycloak 26.8.2; one-off tasks `migrate` and
+  `db-bootstrap`. Images from ECR (immutable tags = git SHA); base images from **ECR Public** mirrors.
+* RDS PostgreSQL 17 **single-AZ** `db.t4g.small`; ElastiCache **Valkey 8** single node; S3 `assets`/`raw`.
+* KMS `data` + `credentials` keys; Secrets Manager with ephemeral, write-only generated values.
+* CloudWatch logs/alarms → SNS → e-mail; AWS Budget; GitHub OIDC roles (plan / apply / deploy).
+
+### 4b. Target production topology
 
 ```mermaid
 flowchart TB
@@ -73,7 +87,7 @@ flowchart TB
 
 * **Compute**: ECS Fargate services; autoscaling on CPU/memory (api, web) and on queue depth metric (worker pools).
 * **Database**: RDS PostgreSQL Multi-AZ, `db.r7g.large` class start, storage autoscaling, Performance Insights; RDS Proxy optional (transaction pooling compatible with `SET LOCAL`); read replica added when analytics queries need it.
-* **Redis**: ElastiCache (Valkey/Redis) Multi-AZ, TLS + AUTH.
+* **Redis API**: ElastiCache for **Valkey** Multi-AZ, TLS + AUTH (Redis-protocol compatible).
 * **Object storage**: S3 buckets with SSE-KMS, versioning on assets/reports, lifecycle rules matching retention, Block Public Access.
 * **Edge**: CloudFront + WAF managed rules + rate-based rules; TLS 1.2+; HSTS.
 * **Egress control**: outbound via NAT + forward proxy with domain allow-list (googleads.googleapis.com, graph.facebook.com, business-api.tiktok.com, api.openai.com, generativelanguage.googleapis.com / Vertex endpoints, Stripe, email provider, AV service, observability endpoint, client websites only through the SSRF-safe fetcher path).
@@ -111,6 +125,10 @@ flowchart LR
 * Redis is non-durable by design (rebuildable: rate limit buckets, caches, sessions → users re-login).
 
 ## 7. Monitoring and logging
+
+> **AWS default (ADR-0016 addendum):** CloudWatch Logs (awslogs driver, KMS-encrypted log groups),
+> CloudWatch metrics/alarms → SNS, Container Insights, AWS Budgets. OTel traces via an ADOT collector to
+> X-Ray/CloudWatch are a follow-up; Grafana remains optional on top of the same telemetry.
 
 * **Telemetry**: OpenTelemetry SDKs in FastAPI (auto-instrumentation: FastAPI, SQLAlchemy, httpx, redis, psycopg), worker (custom spans per job/step/agent/llm/tool/ad-op), Next.js (server spans). OTLP → Collector (attribute scrubbing, tail sampling: keep errors + slow + 10% baseline) → Grafana-compatible backend (Grafana Cloud for MVP to avoid operating Loki/Tempo/Mimir; self-hosted LGTM is the exit option).
 * **Logs**: JSON to stdout via `structlog` (backend) and `pino` (web) with `trace_id`, `span_id`, `request_id`, `organization_id`, `actor`, no secrets/PII (redaction processors + collector filters). Retention 30 days hot.

@@ -37,9 +37,9 @@ jobs:
           enable-cache: true
       - run: uv sync --frozen
       - name: Format
-        run: uv run ruff format --check src tests alembic
+        run: uv run ruff format --check src tests alembic scripts
       - name: Lint
-        run: uv run ruff check src tests alembic
+        run: uv run ruff check src tests alembic scripts
       - name: Types (mypy --strict)
         run: uv run mypy
       - name: Module boundaries (import-linter)

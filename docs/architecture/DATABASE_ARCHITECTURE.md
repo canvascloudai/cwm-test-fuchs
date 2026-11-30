@@ -235,5 +235,5 @@ Retention values are **defaults pending legal review** (OPEN_QUESTIONS Q-07). Im
 |---|---|---|
 | `adpilot_migrator` | migrations | owner of schema; not used at runtime |
 | `adpilot_app` | api, worker | DML on app tables; **no BYPASSRLS**; INSERT-only on `audit_logs`; no access to `integration_credentials` except via `adpilot_vault` SECURITY DEFINER functions *(or separate role, see MULTI_TENANCY.md)* |
-| `adpilot_platform_ops` | admin tooling, retention jobs, global metrics | BYPASSRLS; used only in audited platform-operator code paths |
+| `adpilot_platform_ops` | admin tooling, retention jobs, global metrics, owner of SECURITY DEFINER functions | **No BYPASSRLS** (not grantable on RDS, ADR-0019): explicit `platform_ops_all` RLS policy on every table; used only in audited platform-operator code paths |
 | `adpilot_readonly` | BI / support (break-glass) | SELECT with RLS forced, time-boxed |

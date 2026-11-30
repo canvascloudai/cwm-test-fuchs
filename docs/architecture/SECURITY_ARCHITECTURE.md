@@ -67,6 +67,10 @@ Key management: KMS CMKs per environment, automatic annual rotation; data keys r
 
 ## 5. Secrets management
 
+* **AWS (implemented in Terraform, not yet applied):** every credential is in Secrets Manager (KMS `data` key),
+  injected by ECS per service — each service's execution role can read **only its own** secrets. Generated values
+  are Terraform *ephemeral* values written through *write-only* arguments, so they never appear in state; the
+  RDS master password is managed and rotated by RDS. CI authenticates with GitHub OIDC (no access keys).
 * Runtime secrets (DB passwords, IdP client secret, OpenAI/Gemini API keys, Stripe keys, Google OAuth client secret, Meta app secret, TikTok app secret, session encryption key) in **AWS Secrets Manager**, injected at container start as env vars via task definitions (never baked into images, never in git).
 * Rotation: DB credentials 90 days (automated), provider app secrets yearly or on incident, session keys support key ring (current + previous).
 * Local dev uses `.env` files excluded by `.gitignore`; `detect-secrets`/gitleaks in pre-commit and CI.
@@ -85,7 +89,7 @@ Key management: KMS CMKs per environment, automatic annual rotation; data keys r
 | Threat class | Control |
 |---|---|
 | SQL injection | SQLAlchemy Core/ORM with bound parameters only; raw SQL forbidden outside reviewed `repository` files (lint rule); DB role least privilege |
-| XSS | React escaping; no `dangerouslySetInnerHTML` except sanitised Markdown via DOMPurify with strict allow-list; CSP: `default-src 'self'; script-src 'self' 'nonce-…'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'`; AI outputs rendered as text/Markdown only |
+| XSS | React escaping; no `dangerouslySetInnerHTML` except sanitised Markdown (DOMPurify allow-list); **nonce-based CSP implemented (M0)** in `frontend/src/proxy.ts`: `script-src 'self' 'nonce-…' 'strict-dynamic'` (no `unsafe-inline`/`unsafe-eval` in production), `style-src 'self' 'nonce-…'`, `object-src 'none'`, `base-uri 'none'`, `frame-ancestors 'none'`, `form-action 'self' <IdP origin>`; no prerendered pages (a static page cannot carry a nonce). Verified in the browser E2E (zero violations) and by a negative test (injected inline handler blocked). Note: under `'strict-dynamic'`, script inserted by already-running trusted script is allowed — CSP is a second line of defence, not a substitute for escaping |
 | CSRF | SameSite=Lax cookies + BFF checks `Origin`/`Sec-Fetch-Site` on state-changing requests + custom header requirement (`X-ADP-CSRF` double-submit token) |
 | SSRF | `ssrf_safe_fetch`: resolve DNS once, block private/link-local/metadata ranges (IPv4+IPv6), disallow redirects to blocked ranges, http(s) only, ports 80/443, max 5 MB, 10 s, no credentials; runs in worker with egress through a proxy that enforces the same policy |
 | File uploads | Pre-signed PUT to quarantine prefix → `finalize` job: size limits, magic-byte sniffing, allow-list (PNG, JPEG, WebP, GIF, MP4, MOV, PDF for knowledge sources), image re-encode (strips EXIF/payloads), ffprobe for video in sandboxed process with CPU/mem/time limits, malware scan (ClamAV sidecar or cloud AV), dimension/duration checks → move to `ready/` |

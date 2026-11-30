@@ -54,8 +54,21 @@ def database() -> str:
                 conn.execute(f"GRANT {role} TO adpilot_bootstrap_admin WITH ADMIN OPTION")
     admin = url.replace("postgres:postgres@", "adpilot_bootstrap_admin:bootstrap@", 1)
     result = subprocess.run(
-        ["psql", admin, "-q", "-v", "migrator_password=migrator", "-v", "app_password=app",
-         "-v", "ops_password=ops", "-v", f"dbname={db}", "-f", str(REPO / "infra" / "db" / "bootstrap.sql")],
+        [
+            "psql",
+            admin,
+            "-q",
+            "-v",
+            "migrator_password=migrator",
+            "-v",
+            "app_password=app",
+            "-v",
+            "ops_password=ops",
+            "-v",
+            f"dbname={db}",
+            "-f",
+            str(REPO / "infra" / "db" / "bootstrap.sql"),
+        ],
         capture_output=True,
         text=True,
     )

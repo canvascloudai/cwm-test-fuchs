@@ -80,12 +80,31 @@ def _prepare_database() -> None:
         conn.execute(f"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{DB}'")
         conn.execute(f'DROP DATABASE IF EXISTS "{DB}"')
     subprocess.run(
-        ["psql", ADMIN, "-q", "-v", "migrator_password=migrator", "-v", "app_password=app", "-v", "ops_password=ops",
-         "-v", f"dbname={DB}", "-f", str(BACKEND.parent / "infra" / "db" / "bootstrap.sql")],
-        check=True, capture_output=True,
+        [
+            "psql",
+            ADMIN,
+            "-q",
+            "-v",
+            "migrator_password=migrator",
+            "-v",
+            "app_password=app",
+            "-v",
+            "ops_password=ops",
+            "-v",
+            f"dbname={DB}",
+            "-f",
+            str(BACKEND.parent / "infra" / "db" / "bootstrap.sql"),
+        ],
+        check=True,
+        capture_output=True,
     )
-    subprocess.run(["uv", "run", "--no-sync", "alembic", "upgrade", "head"], cwd=BACKEND, check=True,
-                   capture_output=True, env=dict(os.environ))
+    subprocess.run(
+        ["uv", "run", "--no-sync", "alembic", "upgrade", "head"],
+        cwd=BACKEND,
+        check=True,
+        capture_output=True,
+        env=dict(os.environ),
+    )
 
 
 def _seed_orgs(n: int) -> list[uuid.UUID]:
@@ -96,8 +115,10 @@ def _seed_orgs(n: int) -> list[uuid.UUID]:
     orgs = [new_id() for _ in range(n)]
     with psycopg.connect(ADMIN.rsplit("/", 1)[0] + f"/{DB}", autocommit=True) as conn:
         for i, org in enumerate(orgs):
-            conn.execute("INSERT INTO app.organizations (id, slug, name) VALUES (%s, %s, %s)",
-                         (org, f"load-{i}-{org.hex[:8]}", f"Load {i}"))
+            conn.execute(
+                "INSERT INTO app.organizations (id, slug, name) VALUES (%s, %s, %s)",
+                (org, f"load-{i}-{org.hex[:8]}", f"Load {i}"),
+            )
     return orgs
 
 
@@ -117,8 +138,15 @@ async def _enqueue(orgs: list[uuid.UUID], runs: int, rate: float | None = None) 
             org = orgs[i % len(orgs)]
             with bind_context(TenantContext(org, Actor.system())):
                 async with get_database().transaction() as session:
-                    await engine.start(session, LOADTEST, LoadInput(n=i), organization_id=org, client_id=None,
-                                       idempotency_key=f"load-{i}", started_by=None)
+                    await engine.start(
+                        session,
+                        LOADTEST,
+                        LoadInput(n=i),
+                        organization_id=org,
+                        client_id=None,
+                        idempotency_key=f"load-{i}",
+                        started_by=None,
+                    )
     await get_database().dispose()
     return time.monotonic() - started
 
@@ -157,18 +185,35 @@ def _report(conn: Any, runs: int, wall: float, enqueue_s: float, args: argparse.
         return round(values[min(len(values) - 1, int(p * len(values)))], 1) if values else 0.0
 
     return {
-        "params": {"mode": f"open-loop {args.rate} runs/s" if args.rate else "backlog drain",
-                   "runs": runs, "orgs": args.orgs, "workers": args.workers, "concurrency": args.concurrency,
-                   "step_sleep_ms": STEP_SLEEP_S * 1000, "steps_per_run": 3},
+        "params": {
+            "mode": f"open-loop {args.rate} runs/s" if args.rate else "backlog drain",
+            "runs": runs,
+            "orgs": args.orgs,
+            "workers": args.workers,
+            "concurrency": args.concurrency,
+            "step_sleep_ms": STEP_SLEEP_S * 1000,
+            "steps_per_run": 3,
+        },
         "enqueue": {"seconds": round(enqueue_s, 2), "runs_per_s": round(runs / enqueue_s, 1)},
-        "execution": {"wall_seconds": round(wall, 2), "steps": len(steps), "steps_per_s": round(len(steps) / wall, 1),
-                      "runs_per_s": round(runs / wall, 1)},
+        "execution": {
+            "wall_seconds": round(wall, 2),
+            "steps": len(steps),
+            "steps_per_s": round(len(steps) / wall, 1),
+            "runs_per_s": round(runs / wall, 1),
+        },
         "backlog_first_step_wait_ms": {"p50": pct(backlog, 0.5), "p95": pct(backlog, 0.95)},
-        "steady_state_pickup_latency_ms": {"p50": pct(pickup, 0.5), "p95": pct(pickup, 0.95), "p99": pct(pickup, 0.99),
-                              "max": round(pickup[-1], 1) if pickup else 0.0,
-                              "mean": round(statistics.fmean(pickup), 1) if pickup else 0.0},
-        "integrity": {"run_statuses": statuses, "duplicate_step_executions": int(duplicates),
-                      "runs_missing_steps": int(incomplete)},
+        "steady_state_pickup_latency_ms": {
+            "p50": pct(pickup, 0.5),
+            "p95": pct(pickup, 0.95),
+            "p99": pct(pickup, 0.99),
+            "max": round(pickup[-1], 1) if pickup else 0.0,
+            "mean": round(statistics.fmean(pickup), 1) if pickup else 0.0,
+        },
+        "integrity": {
+            "run_statuses": statuses,
+            "duplicate_step_executions": int(duplicates),
+            "runs_missing_steps": int(incomplete),
+        },
     }
 
 
@@ -179,8 +224,9 @@ def main() -> int:
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--concurrency", type=int, default=8)
     parser.add_argument("--timeout", type=int, default=600)
-    parser.add_argument("--rate", type=float, default=None,
-                        help="open-loop mode: start workers first, then enqueue at RATE runs/s")
+    parser.add_argument(
+        "--rate", type=float, default=None, help="open-loop mode: start workers first, then enqueue at RATE runs/s"
+    )
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
 
@@ -189,8 +235,9 @@ def main() -> int:
 
         async def _run() -> None:
             async with job_app.open_async():
-                await job_app.run_worker_async(queues=["default"], concurrency=args.concurrency, wait=True,
-                                               install_signal_handlers=True)
+                await job_app.run_worker_async(
+                    queues=["default"], concurrency=args.concurrency, wait=True, install_signal_handlers=True
+                )
 
         asyncio.run(_run())
         return 0
@@ -202,8 +249,13 @@ def main() -> int:
 
     def spawn() -> list[subprocess.Popen[bytes]]:
         return [
-            subprocess.Popen([sys.executable, __file__, "--worker", "--concurrency", str(args.concurrency)],
-                             cwd=BACKEND, env=dict(os.environ), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.Popen(
+                [sys.executable, __file__, "--worker", "--concurrency", str(args.concurrency)],
+                cwd=BACKEND,
+                env=dict(os.environ),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
             for _ in range(args.workers)
         ]
 
@@ -234,8 +286,11 @@ def main() -> int:
             except subprocess.TimeoutExpired:
                 w.kill()
     print(json.dumps(report, indent=2))
-    ok = (report["integrity"]["duplicate_step_executions"] == 0 and report["integrity"]["runs_missing_steps"] == 0
-          and report["integrity"]["run_statuses"].get("succeeded") == args.runs)
+    ok = (
+        report["integrity"]["duplicate_step_executions"] == 0
+        and report["integrity"]["runs_missing_steps"] == 0
+        and report["integrity"]["run_statuses"].get("succeeded") == args.runs
+    )
     return 0 if ok else 1
 
 

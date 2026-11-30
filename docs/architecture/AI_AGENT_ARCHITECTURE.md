@@ -192,7 +192,7 @@ Common to all agents unless noted:
 
 | Operation | Mechanism |
 |---|---|
-| Pause | `workflow_runs.status = paused`; engine does not schedule next steps; in-flight agent run completes and its output is stored but not applied until resume |
+| Pause | **Implemented (M0)**: `paused_at` + status `paused` (DB constraint keeps them consistent). No new step starts while paused; a job delivered for a paused run parks its step; a step already in flight finishes and its output is recorded, but its successor is parked; signals are refused; resume enqueues exactly the parked steps; cancel always allowed |
 | Cancel | `cancel_requested_at` set; running step checks a cancellation token between model/tool calls (ADK callback checks token); Procrastinate job aborted where supported; status `cancelled`; no partial apply |
 | Retry | Failed step can be retried by a user with the same permission (`POST /workflow-runs/{id}/steps/{key}/retry`) → new attempt row; inputs re-gathered unless "retry with same input" |
 | Inspect | UI shows step timeline, agent inputs/outputs (redacted), tool calls, model, tokens, cost, validation errors, trace link |

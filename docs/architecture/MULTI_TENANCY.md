@@ -24,7 +24,7 @@ Organization (agency, tenant boundary)
 |---|---|---|
 | L1 API | Org in path (`/v1/organizations/{org_id}/…`) + membership check + permission check (`access.authorize`) | Unauthorised users, wrong-org requests |
 | L2 Service | Repositories require a `TenantContext`; queries constructed via `TenantScopedRepository` that always filters by `organization_id`; client-scope filter applied for `org_member` | Developer mistakes in query construction |
-| L3 Database | **RLS** policies on every tenant table, `FORCE ROW LEVEL SECURITY`, app role without `BYPASSRLS`; composite FKs `(organization_id, parent_id)` | Missing filters, raw SQL, ORM bugs, cross-tenant FK linking |
+| L3 Database | **RLS** policies on every tenant table, `FORCE ROW LEVEL SECURITY`, no role with `BYPASSRLS` (platform access via explicit `platform_ops_all` policies, ADR-0019); composite FKs `(organization_id, parent_id)` | Missing filters, raw SQL, ORM bugs, cross-tenant FK linking |
 | L4 Verification | Automated tenant isolation test suite + schema lint in CI + runtime anomaly alerts | Regressions |
 
 The frontend never filters for security — it only reflects what the API returns.

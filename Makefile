@@ -26,7 +26,7 @@ test:             ## backend + frontend tests (needs `make infra` for Postgres)
 	cd frontend && pnpm test
 
 lint:
-	cd backend && uv run ruff format --check src tests alembic && uv run ruff check src tests alembic && uv run mypy && uv run lint-imports
+	cd backend && uv run ruff format --check src tests alembic scripts && uv run ruff check src tests alembic scripts && uv run mypy && uv run lint-imports
 	cd frontend && pnpm lint && pnpm typecheck
 
 openapi:          ## regenerate the API contract and frontend types

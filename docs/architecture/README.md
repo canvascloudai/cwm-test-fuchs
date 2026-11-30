@@ -31,6 +31,10 @@ ADPILOT is a multi-tenant, AI-assisted advertising operations SaaS for digital m
 | 21 | [IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md) | Milestones, external approval lead times |
 | 22 | [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md) | Unresolved decisions, owners, deadlines |
 | — | [REVIEW.md](REVIEW.md) | Phase-end architectural quality review and resolved contradictions |
+| — | [AI_DATA_HANDLING.md](AI_DATA_HANDLING.md) | Interim AI data policy until Q-08 (no customer data to external models) |
+| — | [M1_PLAN.md](M1_PLAN.md) | M1 implementation plan (real model providers) |
+| — | [spikes/](spikes/) | Spike and load-test reports (Q-03, Q-04, queue load test) |
+| — | [../../infra/terraform/README.md](../../infra/terraform/README.md) | AWS staging infrastructure and runbook |
 | — | [adr/](adr/) | Architecture Decision Records |
 
 ## Architecture Decision Records
@@ -40,7 +44,7 @@ ADPILOT is a multi-tenant, AI-assisted advertising operations SaaS for digital m
 | [0001](adr/0001-modular-monolith.md) | Modular monolith with enforced module boundaries | Accepted |
 | [0002](adr/0002-backend-stack.md) | Python 3.13, FastAPI, Pydantic v2, SQLAlchemy 2 (async), Alembic | Accepted |
 | [0003](adr/0003-tenant-isolation-rls.md) | Shared-schema multi-tenancy with PostgreSQL RLS + composite tenant FKs | Accepted |
-| [0004](adr/0004-identity-oidc-bff.md) | External OIDC IdP, Next.js BFF sessions, authorization owned by ADPILOT | Accepted (vendor pending) |
+| [0004](adr/0004-identity-oidc-bff.md) | External OIDC IdP, Next.js BFF sessions, authorization owned by ADPILOT | Accepted (Keycloak for M1; prod hosting open) |
 | [0005](adr/0005-workflows-and-jobs.md) | Postgres-persisted workflow engine + Procrastinate job queue; Temporal deferred | Accepted |
 | [0006](adr/0006-agent-runtime-adk.md) | Google ADK as agent runtime behind an internal port; Gwenflow not adopted | Accepted (confirmed) |
 | [0007](adr/0007-model-router.md) | In-house model router over official provider SDKs | Accepted |
@@ -49,12 +53,13 @@ ADPILOT is a multi-tenant, AI-assisted advertising operations SaaS for digital m
 | [0010](adr/0010-versioning-and-approval-binding.md) | Immutable campaign versions; approvals bound to content hash | Accepted |
 | [0011](adr/0011-deterministic-guardrails.md) | LLMs propose, deterministic policy engine authorises | Accepted |
 | [0012](adr/0012-performance-storage.md) | Native Postgres partitioning for performance data; no TSDB/OLAP in MVP | Accepted |
-| [0013](adr/0013-hosting-platform.md) | AWS EU region, ECS Fargate, managed data services | Proposed |
+| [0013](adr/0013-hosting-platform.md) | AWS eu-central-1, ECS Fargate, RDS, Valkey, S3, KMS, Secrets Manager, CloudWatch | Accepted (Q-14) |
 | [0014](adr/0014-frontend-architecture.md) | Next.js App Router, BFF, TanStack Query, generated OpenAPI client | Accepted |
 | [0015](adr/0015-billing-provider.md) | Stripe Billing behind a BillingProvider port | Proposed |
 | [0016](adr/0016-observability.md) | OpenTelemetry → Collector → Grafana-compatible backend | Accepted |
 | [0017](adr/0017-provider-abstraction.md) | Capability-based advertising provider abstraction | Accepted |
 | [0018](adr/0018-rejected-infrastructure.md) | Rejected/deferred: Kubernetes, Kafka/Redpanda, Neo4j, dedicated vector DB | Accepted |
+| [0019](adr/0019-rds-compatible-role-model.md) | Database role model without BYPASSRLS (Amazon RDS compatible) | Accepted |
 
 ## Conventions used in these documents
 

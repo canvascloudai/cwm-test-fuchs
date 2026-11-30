@@ -39,7 +39,7 @@ Method: asset-centric STRIDE over the trust boundaries in [SECURITY_ARCHITECTURE
 | T19 | **Supply chain** (malicious package, compromised image) | T | 2 | 3 | Lockfiles with hashes; Renovate with review; SBOM; image signing; pinned base images; minimal images | Med |
 | T20 | **Webhook spoofing** (billing) | S | 2 | 2 | Signature verification, timestamp tolerance, event dedupe, fetch-back of object from provider before state change | Low |
 | T21 | **Denial of wallet** via agent loops | D | 2 | 2 | Per-run token/tool budgets; per-org credits with pre-reservation; circuit breakers | Low |
-| T22 | **Insider platform operator abuse** | E, I | 1 | 3 | Break-glass only; time-boxed; tenant-visible audit; no standing BYPASSRLS access | Low |
+| T22 | **Insider platform operator abuse** | E, I | 1 | 3 | Break-glass only; time-boxed; tenant-visible audit; no role has BYPASSRLS; platform access only via the audited ops role and explicit policies (ADR-0019) | Low |
 
 ## 3. Abuse cases tested explicitly
 
