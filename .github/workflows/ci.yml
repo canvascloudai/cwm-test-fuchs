@@ -183,12 +183,17 @@ jobs:
         run: pnpm install --frozen-lockfile && pnpm build && pnpm exec playwright install --with-deps chromium
       - name: Start api, worker, web
         run: |
-          set -a; . infra/compose/app.env; ADP_OTEL_ENABLED=false; set +a
+          set -a; . infra/compose/app.env; set +a
+          export ADP_OTEL_ENABLED=false
           (cd backend && nohup uv run uvicorn --factory adpilot.main_api:app --port 8000 > /tmp/api.log 2>&1 &)
           (cd backend && nohup uv run python -m adpilot.main_worker > /tmp/worker.log 2>&1 &)
           (cd frontend && NODE_ENV=production nohup pnpm start > /tmp/web.log 2>&1 &)
-          for i in $(seq 1 60); do curl -sf http://localhost:8080/realms/adpilot/.well-known/openid-configuration > /dev/null && break; sleep 3; done
-          for i in $(seq 1 30); do curl -sf http://localhost:8000/readyz > /dev/null && break; sleep 2; done
+          wait_for () {  # url, attempts, delay — fail the step instead of continuing half-started
+            for _ in $(seq 1 "$2"); do curl -sf "$1" > /dev/null && return 0; sleep "$3"; done
+            echo "::error::not ready: $1"; tail -n 50 /tmp/api.log /tmp/worker.log /tmp/web.log; return 1
+          }
+          wait_for http://localhost:8080/realms/adpilot/.well-known/openid-configuration 60 3
+          wait_for http://localhost:8000/readyz 30 2
       - name: Smoke test (browser)
         working-directory: frontend
         run: pnpm e2e:smoke
