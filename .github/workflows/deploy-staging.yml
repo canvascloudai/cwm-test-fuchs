@@ -58,7 +58,7 @@ jobs:
           persist-credentials: false
 
       # ---------------------------------------------------------------- images
-      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1 (v6 held back until after the first real OIDC deploy)
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
@@ -74,7 +74,7 @@ jobs:
           docker buildx build --push -f infra/docker/keycloak.Dockerfile -t "$REGISTRY/adpilot/keycloak:$TAG" infra/keycloak
 
       # ------------------------------------------------------------- terraform
-      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1 (v6 held back until after the first real OIDC deploy)
         with:
           role-to-assume: ${{ vars.AWS_TERRAFORM_APPLY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
