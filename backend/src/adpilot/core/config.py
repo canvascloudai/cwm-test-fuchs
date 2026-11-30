@@ -5,7 +5,7 @@ from __future__ import annotations
 from enum import StrEnum
 from functools import lru_cache
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,6 +14,15 @@ class Environment(StrEnum):
     CI = "ci"
     STAGING = "staging"
     PRODUCTION = "production"
+
+
+class KmsProvider(StrEnum):
+    LOCAL = "local"  # local AES master key — local development and CI only
+    UNAVAILABLE = "unavailable"  # deployed without a real KMS provider: every use fails closed
+    AWS = "aws"  # AWS KMS — not implemented yet (planned with M4 credential storage)
+
+
+_LOCAL_KMS_ENVIRONMENTS = frozenset({Environment.LOCAL, Environment.CI})
 
 
 class Settings(BaseSettings):
@@ -38,8 +47,9 @@ class Settings(BaseSettings):
     oidc_allowed_algs: list[str] = Field(default_factory=lambda: ["RS256", "ES256"])
     oidc_leeway_seconds: int = 30
 
-    # Envelope encryption: local key provider only outside production.
-    kms_provider: str = "local"
+    # Envelope encryption. Unset → "local" in local/ci, "unavailable" in staging/production.
+    # The local dev key is refused outside local/ci (fail closed, see _check_kms_provider).
+    kms_provider: KmsProvider | None = None
     local_kms_master_key_b64: SecretStr | None = None
 
     otel_enabled: bool = False
@@ -52,10 +62,17 @@ class Settings(BaseSettings):
     def is_production(self) -> bool:
         return self.env == Environment.PRODUCTION
 
+    @model_validator(mode="after")
+    def _check_kms_provider(self) -> Settings:
+        if self.kms_provider is None:
+            self.kms_provider = KmsProvider.LOCAL if self.env in _LOCAL_KMS_ENVIRONMENTS else KmsProvider.UNAVAILABLE
+        if self.kms_provider is KmsProvider.LOCAL and self.env not in _LOCAL_KMS_ENVIRONMENTS:
+            raise ValueError(f"the local KMS key provider is not allowed in environment {self.env.value!r}")
+        if self.kms_provider is KmsProvider.AWS:
+            raise ValueError("the AWS KMS key provider is not implemented yet; use 'unavailable'")
+        return self
+
 
 @lru_cache
 def get_settings() -> Settings:
-    settings = Settings()
-    if settings.is_production and settings.kms_provider == "local":
-        raise RuntimeError("Local KMS provider is not allowed in production")
-    return settings
+    return Settings()

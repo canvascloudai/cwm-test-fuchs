@@ -29,3 +29,4 @@ tfplan
 *.tfvars
 !*.tfvars.example
 crash.log
+.iam-policies/

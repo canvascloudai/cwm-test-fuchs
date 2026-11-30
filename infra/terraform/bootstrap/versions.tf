@@ -4,8 +4,8 @@ terraform {
   required_providers {
     aws = { source = "hashicorp/aws", version = "~> 6.0" }
   }
-  # Bootstrap keeps LOCAL state on purpose (it creates the remote-state bucket).
-  # After the first apply, optionally migrate it into the bucket — see ../README.md.
+  # Bootstrap keeps LOCAL state on purpose (it creates the remote-state bucket). It is applied
+  # by a human administrator only — never by CI. See ../README.md "Bootstrap state".
 }
 
 provider "aws" {
@@ -16,7 +16,7 @@ provider "aws" {
       Environment = "shared"
       ManagedBy   = "terraform"
       Stack       = "bootstrap"
-      Repository  = var.github_repository
+      Repository  = "${var.github_owner}/${var.github_repository_name}"
     }
   }
 }

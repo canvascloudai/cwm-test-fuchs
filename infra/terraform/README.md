@@ -1,10 +1,17 @@
 # ADPILOT — AWS infrastructure (Terraform)
 
 **Status (2026-11-30): written and statically verified, NOT applied.** No AWS account access
-has been configured, so nothing here has been planned against or deployed to AWS. Verified so far:
-`terraform fmt`, `terraform validate` (Terraform 1.13.5, AWS provider 6.74, random 3.9) for every
-stack/module, a Trivy IaC misconfiguration scan with 0 open findings (2 documented exceptions), and
-local execution of the database SQL as a non-superuser admin (RDS-equivalent privileges).
+has been configured, so nothing here has been planned against or deployed to AWS.
+
+| Verified | Where | Not verified (needs AWS / GitHub admin) |
+|---|---|---|
+| `terraform fmt`, `validate` for every stack/module (Terraform 1.13.5, AWS 6.74, random 3.9) | local + CI | `terraform plan`/`apply` against an account |
+| `terraform test` (offline, no providers): exact immutable OIDC subjects, plan/apply state split, plan role read-only, apply role cannot escalate, boundary has no IAM writes, every managed policy under IAM's 6,144-char limit (whitespace-stripped, as IAM counts) | local (+ CI once pushed) | IAM Access Analyzer `validate-policy` (`scripts/validate-iam-policies.sh validate`) |
+| `scripts/check-iam-scenarios.py`: 45 allow/deny cases (boundary removal/modification/versioning denied, CreateRole only with exact boundary + `/adpilot/staging/`, PassRole per role and service, plan-role S3 access) — **own evaluator, not AWS** | local (+ CI once pushed) | `aws iam simulate-custom-policy` with the same cases |
+| S3 operations of `terraform init` + `plan` (Terraform 1.13.5, S3 backend, `use_lockfile`): `ListObjectsV2 prefix=env:/`, `HeadObject`+`GetObject` state, `PutObject`/`GetObject`/`DeleteObject` lock — never a write/delete of the state object. Recorded against an S3 emulator (moto 5.2.6) | local, one-off | that AWS authorises exactly these with `state_plan` incl. SSE-KMS → **the plan role is NOT verified operational** |
+| Trivy IaC scan: 0 open findings (2 documented exceptions) | local + CI | — |
+| Database SQL as a non-superuser admin (RDS-like privileges) | local + CI | behaviour on real Amazon RDS |
+| — | — | the OIDC `sub` GitHub really issues (run `oidc-subject-check`); branch protection and environment rules (GitHub settings are not readable from this repository's CI) |
 
 Decisions: AWS, region **eu-central-1** (Q-14, ADR-0013); Keycloak retained for M1 (Q-01, ADR-0004).
 
@@ -12,8 +19,10 @@ Decisions: AWS, region **eu-central-1** (Q-14, ADR-0013); Keycloak retained for 
 infra/terraform/
 ├── bootstrap/            one-time, per account: state bucket (S3 + KMS), GitHub OIDC provider, CI roles
 ├── modules/
-│   ├── network/          VPC, public/private/data subnets ×2 AZ, NAT, S3 endpoint, flow logs
-│   └── ecs_service/      Fargate task definition + service, per-service IAM + log group
+│   ├── network/              VPC, public/private/data subnets ×2 AZ, NAT, S3 endpoint, flow logs
+│   ├── ecs_service/          Fargate task definition + service, per-service IAM + log group
+│   ├── github_oidc_subjects/ exact GitHub OIDC subjects (immutable format), wildcard-proof (tests/)
+│   └── ci_iam_policies/      every CI IAM document as plain JSON values (tests/, Access Analyzer)
 └── envs/staging/         the staging environment
 ```
 
@@ -27,8 +36,9 @@ infra/terraform/
 | Data | RDS PostgreSQL 17 `db.t4g.small` single-AZ, gp3 20→100 GB, SSL enforced, PITR 7 days, Performance Insights, deletion protection; ElastiCache **Valkey 8** `cache.t4g.micro`, TLS + AUTH | RDS master password managed by RDS in Secrets Manager. |
 | Storage | S3 `assets` (versioned) and `raw` (30-day expiry), SSE-KMS, TLS-only, public access blocked; ECR repos (immutable tags, scan on push, KMS) | |
 | Security | KMS keys `data` and `credentials` (rotation on); Secrets Manager for every credential; least-privilege IAM per service | API task role can only *encrypt* with the credentials key; worker can decrypt. |
-| Observability | CloudWatch log groups per service (KMS, 30 days), RDS logs, Container Insights, alarms (ALB 5xx, unhealthy targets, ECS CPU, RDS CPU/storage/memory, cache memory) → SNS (KMS) → e-mail, monthly AWS Budget | Traces (ADOT → X-Ray/CloudWatch) are a follow-up; `ADP_OTEL_ENABLED=false` in staging for now. |
-| CI/CD | GitHub OIDC roles: `terraform-plan` (PRs/main), `terraform-apply-staging` and `gha-deploy` (environment `staging` only) | **No long-lived AWS access keys anywhere.** |
+| Observability | CloudWatch log groups per service (KMS, 30 days), RDS logs, Container Insights, alarms (ALB 5xx, unhealthy targets, ECS CPU, RDS CPU/storage/memory, cache memory, **queue/workflow health**: oldest queued job age, queue depth, stalled jobs, failed jobs, workflow failures, job start latency p95, no active worker) → SNS (KMS) → e-mail, monthly AWS Budget | Queue metrics are CloudWatch EMF lines written by the worker (`ADPILOT/Queue`); thresholds are starting points for the staging load test. Traces (ADOT) are a follow-up; `ADP_OTEL_ENABLED=false` in staging for now. |
+| CI/CD | GitHub OIDC roles — see "CI trust model" below | **No long-lived AWS access keys anywhere.** |
+| App encryption | `ADP_KMS_PROVIDER=unavailable` | No AWS KMS key provider in code yet (M4); the app refuses the local dev key outside local/ci and fails closed if credential encryption is attempted. |
 
 ### Secrets never enter Terraform state
 Generated credentials use Terraform **ephemeral** `random_password` values written through
@@ -42,6 +52,60 @@ NAT gateway ~35 USD + data · ALB ~20 · WAF ~10 · RDS ~30 + storage ~3 · Valk
 **≈ 200–230 USD/month.** Not verified against a real bill. Setting `desired_count = 0` stops all
 services (RDS, NAT and ALB keep costing). The budget alarm defaults to 300 USD.
 
+## CI trust model
+
+| Role (bootstrap) | Trusted OIDC subject (exact `StringEquals`, never a wildcard) | Permissions |
+|---|---|---|
+| `adpilot-gha-terraform-plan` | `repo:OWNER@OWNER_ID/REPO@REPO_ID:ref:refs/heads/<trusted_branch>` | scoped read (`plan_read`, replaces `ReadOnlyAccess`) + state **read** + lock file only |
+| `adpilot-gha-terraform-apply-staging` | `repo:OWNER@OWNER_ID/REPO@REPO_ID:environment:staging` | staging resources (two managed policies) + state read/write (no delete) + lock file |
+| `adpilot-staging-gha-deploy` (staging stack) | same environment subject | push images, run migrate/bootstrap tasks, read their logs |
+
+* **No pull request ever gets AWS credentials** — no role trusts a `pull_request` subject, and the
+  `terraform` workflow runs the plan job only for `push` to `vars.TRUSTED_BRANCH`. PRs get fmt,
+  validate, offline policy tests and the Trivy IaC scan.
+* `claude/**` and every other branch are untrusted. `trusted_branch` has **no default** and rejects
+  wildcards, `refs/` prefixes and `claude/` branches (module tests).
+* The **environment subject does not contain the ref**. It is only as strong as the GitHub
+  environment `staging`: required reviewers **and** deployment branches restricted to the trusted
+  branch. The deploy workflow additionally refuses any other ref.
+* **Escalation guards on the apply role**: roles it creates must live under `/adpilot/staging/` and
+  carry the boundary `adpilot-staging-boundary` (no IAM writes, staging-scoped data access,
+  PassRole only to ECS tasks); it cannot remove boundaries, attach anything but
+  `AmazonECSTaskExecutionRolePolicy`, modify bootstrap roles/policies/OIDC provider, or administer
+  the state bucket/state key. Residual risk (accepted, reviewed changes only): a merged + approved
+  change could create a `/adpilot/staging/` role with a broad trust policy; its power is capped by
+  the boundary.
+* **State encryption and the KMS condition:** the CI roles may use the state key only via S3 and
+  only when `kms:EncryptionContext:aws:s3:arn` is an object under `staging/`. This requires the
+  state bucket **without an S3 Bucket Key** — with one, S3 uses the *bucket* ARN as encryption
+  context and every state read/write would be denied (AWS S3 user guide, "Encryption context").
+  `bootstrap/main.tf` therefore sets `bucket_key_enabled = false`; `check-iam-scenarios.py` fails
+  if that changes.
+* Repository identity uses numeric ids (owner `271151704`, repository `1477607508`): GitHub uses the
+  immutable subject format for repositories created after 2026-07-15 (this one: 2026-11-30).
+  Confirm with `oidc-subject-check` before bootstrap; set `github_subject_format = "legacy"` only if
+  the issued `sub` says so.
+
+## Before bootstrap (GitHub admin, manual — cannot be verified from this repository)
+1. Create the trusted branch (recommended `main`) from the reviewed state, make it the **default
+   branch**, and protect it: pull request with ≥ 1 approval, no force push, no deletion, the `ci`
+   jobs as required status checks (`terraform` is path-filtered — make it required only if the
+   filter is removed, otherwise unrelated PRs would wait forever). Today the only branch is `claude/bold-hopper-9hx02l` (unprotected) —
+   it must **not** be the trusted branch.
+2. Create environment **`staging`** (Settings → Environments):
+   * **Required reviewers**: at least one person other than the author; enable *Prevent self-review*.
+   * **Deployment branches and tags** → *Selected branches and tags* → add exactly the trusted
+     branch (e.g. `main`); no patterns, no tags.
+   * Optional: *Wait timer* for deploys; no environment secrets are needed (OIDC only).
+   Until this exists, nothing can reach AWS: every job with `id-token: write` is skipped while
+   `TRUSTED_BRANCH` is unset (`scripts/check-workflow-trust.py` enforces this in CI).
+3. Repository variable `TRUSTED_BRANCH` = that branch name.
+4. Run **Actions → oidc-subject-check** on the trusted branch; confirm both printed `sub` values equal
+   `terraform output github_subjects` after bootstrap (or the module test values).
+5. Render and validate the IAM documents with an admin profile (read-only API):
+   `scripts/validate-iam-policies.sh render <account> adpilot-tfstate-<account> <zone-id> main` then
+   `scripts/validate-iam-policies.sh validate` — must report no ERROR/SECURITY_WARNING.
+
 ## Prerequisites
 * An AWS account dedicated to staging (separate from production), admin access for the one-time bootstrap.
 * A public Route 53 hosted zone for the staging domain (e.g. `staging.adpilot.example`).
@@ -54,17 +118,18 @@ services (RDS, NAT and ALB keep costing). The budget alarm defaults to 300 USD.
 ```bash
 cd infra/terraform/bootstrap
 terraform init
-terraform apply -var "state_bucket_name=adpilot-tfstate-<account-id>"
+cp terraform.tfvars.example terraform.tfvars   # state bucket, zone id, trusted_branch
+terraform plan -out tfplan && terraform apply tfplan
 ```
 Outputs: state bucket, plan/apply role ARNs. Bootstrap keeps **local** state; store `terraform.tfstate`
 securely or migrate it into the bucket (add an `s3` backend block with key `bootstrap/terraform.tfstate`
 and run `terraform init -migrate-state`).
 
 ### 2. Configure GitHub
-* Create environment **`staging`** with required reviewers (Settings → Environments).
+* Environment **`staging`** and branch protection as in "Before bootstrap".
 * Repository variables (Settings → Variables → Actions): `AWS_ACCOUNT_ID`, `TF_STATE_BUCKET`,
   `AWS_TERRAFORM_PLAN_ROLE_ARN`, `AWS_TERRAFORM_APPLY_ROLE_ARN`, `STAGING_DOMAIN`,
-  `STAGING_ROUTE53_ZONE_ID`, `STAGING_ALARM_EMAIL`; after step 3 also `AWS_DEPLOY_ROLE_ARN`.
+  `STAGING_ROUTE53_ZONE_ID`, `STAGING_ALARM_EMAIL`, `TRUSTED_BRANCH`; after step 3 also `AWS_DEPLOY_ROLE_ARN`.
   None of these are secrets.
 
 ### 3. Create staging infrastructure (services start at 0 tasks)
@@ -93,7 +158,8 @@ console from an allow-listed IP (`admin_allowed_cidrs`), with the admin password
 * **Deploy:** Actions → deploy-staging (reviewed). Phase 1 registers the new migration task and runs it;
   phase 2 rolls out the new app images. Schema changes must follow expand → migrate → contract
   (DATABASE_ARCHITECTURE.md §7) because old app tasks run against the new schema during rollout.
-* **Plan on PRs:** `terraform` workflow — fmt, validate, Trivy IaC scan always; plan when AWS variables exist.
+* **Terraform checks:** `terraform` workflow — fmt, validate, offline policy tests, Trivy IaC scan on
+  every PR/push; `plan` (AWS) only on pushes to the trusted branch, never on PRs.
 * **Rotate generated secrets:** bump `secrets_version`, apply, then run deploy-staging with
   `run_db_bootstrap = true` (re-syncs PostgreSQL role passwords) — services pick up new values on rollout.
 * **Set AI provider keys (only after Q-08):**
@@ -117,8 +183,13 @@ has `prevent_destroy` and is intentionally not part of this procedure.
 * Nothing has been applied — expect first-apply fixes (e.g. service quotas, ACM validation timing).
 * `db-bootstrap` is tested locally as a non-superuser admin; RDS-specific behaviour (e.g. `rds.force_ssl`,
   role grants on PG 17 in RDS) is verified only on first run.
-* The apply role is scoped to the services in use and to `/adpilot/` IAM paths; tighten it further with
-  IAM Access Analyzer policy generation from CloudTrail after the first successful apply.
+* The apply role is scoped to the services in use, to `/adpilot/staging/` roles with the boundary and
+  to the staging region; tighten it further with IAM Access Analyzer policy generation from CloudTrail
+  after the first successful apply. The plan role's read list (`plan_read`) is derived from the
+  resources in `envs/staging`; a first real `terraform plan` may reveal a missing read action — add the
+  exact action, never a broad managed policy.
+* `ListBucket` on the state bucket allows prefixes `staging/*` and `env:/*` (workspace listing);
+  confirm on the first real `init`.
 * No interface VPC endpoints (cost); AWS API traffic leaves via NAT.
 * Production needs: Multi-AZ RDS, ≥2 tasks per service, one NAT per AZ, Keycloak hosting decision
   (Q-01, before launch), traces (ADOT), backup copies to a second region, separate AWS account.

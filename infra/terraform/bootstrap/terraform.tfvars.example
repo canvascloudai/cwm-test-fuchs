@@ -1,0 +1,11 @@
+# Copy to terraform.tfvars (git-ignored). Applied by a human administrator only.
+state_bucket_name       = "adpilot-tfstate-123456789012"
+staging_route53_zone_id = "Z0123456789ABCDEFGHIJ"
+
+# The ONE protected branch whose pushes may run `terraform plan` with AWS credentials.
+# Create it, make it the default branch and protect it BEFORE applying (see ../README.md).
+trusted_branch = "main"
+
+# Repository identity (defaults match this repository; verify with
+#   gh api repos/OWNER/REPO --jq '{id: .id, owner_id: .owner.id}').
+# github_subject_format = "immutable"

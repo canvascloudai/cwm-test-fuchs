@@ -25,7 +25,15 @@ locals {
     ADP_OIDC_ISSUER    = local.issuer
     ADP_OIDC_AUDIENCE  = "adpilot-api"
     ADP_PUBLIC_WEB_URL = local.app_url
-    ADP_OTEL_ENABLED   = "false" # traces to CloudWatch/X-Ray via ADOT is a follow-up (README)
+    # Staging telemetry in M0 = JSON logs + EMF queue metrics (worker stdout -> CloudWatch Logs
+    # -> metrics, independent of OTel) + Container Insights + alarms. OTel TRACES stay off: no
+    # collector (ADOT sidecar) is deployed, so enabling them would only fail to export to the
+    # default localhost:4318. Turn on together with the ADOT follow-up (README).
+    ADP_OTEL_ENABLED = "false"
+    # Fail closed: no AWS KMS key provider exists in code yet (planned with M4); the
+    # app refuses the local dev key outside local/ci and raises if credentials encryption
+    # is attempted. Never set this to "local" in staging.
+    ADP_KMS_PROVIDER = "unavailable"
   }
   backend_secrets = {
     ADP_DB_URL    = "${local.secret_arn["db-app"]}:url::"
@@ -81,6 +89,8 @@ data "aws_iam_policy_document" "worker_task" {
 # -------------------------------------------------------------------- services
 module "web" {
   source                        = "../../modules/ecs_service"
+  iam_path                      = local.iam_path
+  permissions_boundary_arn      = local.permissions_boundary_arn
   name                          = "${local.name}-web"
   image                         = local.image.web
   cpu                           = 256
@@ -115,6 +125,8 @@ module "web" {
 
 module "api" {
   source                        = "../../modules/ecs_service"
+  iam_path                      = local.iam_path
+  permissions_boundary_arn      = local.permissions_boundary_arn
   name                          = "${local.name}-api"
   image                         = local.image.backend
   command                       = ["uvicorn", "--factory", "adpilot.main_api:app", "--host", "0.0.0.0", "--port", "8000"]
@@ -139,30 +151,34 @@ module "api" {
 }
 
 module "worker" {
-  source                = "../../modules/ecs_service"
-  name                  = "${local.name}-worker"
-  image                 = local.image.backend
-  command               = ["python", "-m", "adpilot.main_worker", "--concurrency", "4"]
-  cpu                   = 512
-  memory                = 1024
-  desired_count         = var.desired_count
-  capacity_provider     = "FARGATE_SPOT" # interruptions are safe: stalled-job recovery is tested (spike Q-04)
-  stop_timeout          = 120            # Fargate maximum; lets an in-flight step finish on SIGTERM
-  security_group_ids    = [local.sg["worker"]]
-  environment           = local.backend_env
-  secrets               = local.backend_secrets
-  secret_arns           = [local.secret_arn["db-app"], local.secret_arn["redis"]]
-  task_role_policy_json = data.aws_iam_policy_document.worker_task.json
-  cluster_arn           = local.common.cluster_arn
-  subnet_ids            = local.common.subnet_ids
-  logs_kms_key_arn      = local.common.logs_kms_key_arn
-  log_retention_days    = local.common.log_retention_days
-  cpu_architecture      = local.common.cpu_architecture
-  secrets_kms_key_arns  = local.common.secrets_kms_key_arns
+  source                   = "../../modules/ecs_service"
+  iam_path                 = local.iam_path
+  permissions_boundary_arn = local.permissions_boundary_arn
+  name                     = "${local.name}-worker"
+  image                    = local.image.backend
+  command                  = ["python", "-m", "adpilot.main_worker", "--concurrency", "4"]
+  cpu                      = 512
+  memory                   = 1024
+  desired_count            = var.desired_count
+  capacity_provider        = "FARGATE_SPOT" # interruptions are safe: stalled-job recovery is tested (spike Q-04)
+  stop_timeout             = 120            # Fargate maximum; lets an in-flight step finish on SIGTERM
+  security_group_ids       = [local.sg["worker"]]
+  environment              = local.backend_env
+  secrets                  = local.backend_secrets
+  secret_arns              = [local.secret_arn["db-app"], local.secret_arn["redis"]]
+  task_role_policy_json    = data.aws_iam_policy_document.worker_task.json
+  cluster_arn              = local.common.cluster_arn
+  subnet_ids               = local.common.subnet_ids
+  logs_kms_key_arn         = local.common.logs_kms_key_arn
+  log_retention_days       = local.common.log_retention_days
+  cpu_architecture         = local.common.cpu_architecture
+  secrets_kms_key_arns     = local.common.secrets_kms_key_arns
 }
 
 module "keycloak" {
   source                            = "../../modules/ecs_service"
+  iam_path                          = local.iam_path
+  permissions_boundary_arn          = local.permissions_boundary_arn
   name                              = "${local.name}-keycloak"
   image                             = local.image.keycloak
   cpu                               = 1024
@@ -199,32 +215,36 @@ module "keycloak" {
 
 # ------------------------------------------------- one-off tasks (aws ecs run-task)
 module "migrate" {
-  source               = "../../modules/ecs_service"
-  name                 = "${local.name}-migrate"
-  is_service           = false
-  image                = local.image.migrate
-  command              = ["alembic", "upgrade", "head"]
-  cpu                  = 256
-  memory               = 512
-  security_group_ids   = [local.sg["jobs"]]
-  environment          = { ADP_ENV = var.environment }
-  secrets              = { ADP_DB_MIGRATOR_URL = "${local.secret_arn["db-migrator"]}:url::" }
-  secret_arns          = [local.secret_arn["db-migrator"]]
-  cluster_arn          = local.common.cluster_arn
-  subnet_ids           = local.common.subnet_ids
-  logs_kms_key_arn     = local.common.logs_kms_key_arn
-  log_retention_days   = local.common.log_retention_days
-  cpu_architecture     = local.common.cpu_architecture
-  secrets_kms_key_arns = local.common.secrets_kms_key_arns
+  source                   = "../../modules/ecs_service"
+  iam_path                 = local.iam_path
+  permissions_boundary_arn = local.permissions_boundary_arn
+  name                     = "${local.name}-migrate"
+  is_service               = false
+  image                    = local.image.migrate
+  command                  = ["alembic", "upgrade", "head"]
+  cpu                      = 256
+  memory                   = 512
+  security_group_ids       = [local.sg["jobs"]]
+  environment              = { ADP_ENV = var.environment }
+  secrets                  = { ADP_DB_MIGRATOR_URL = "${local.secret_arn["db-migrator"]}:url::" }
+  secret_arns              = [local.secret_arn["db-migrator"]]
+  cluster_arn              = local.common.cluster_arn
+  subnet_ids               = local.common.subnet_ids
+  logs_kms_key_arn         = local.common.logs_kms_key_arn
+  log_retention_days       = local.common.log_retention_days
+  cpu_architecture         = local.common.cpu_architecture
+  secrets_kms_key_arns     = local.common.secrets_kms_key_arns
 }
 
 # Creates roles/databases and syncs role passwords with Secrets Manager, as the RDS master
 # user. Runs the SQL files from infra/db verbatim (tested in CI as a non-superuser admin).
 module "db_bootstrap" {
-  source     = "../../modules/ecs_service"
-  name       = "${local.name}-db-bootstrap"
-  is_service = false
-  image      = "public.ecr.aws/docker/library/postgres:17-alpine"
+  source                   = "../../modules/ecs_service"
+  iam_path                 = local.iam_path
+  permissions_boundary_arn = local.permissions_boundary_arn
+  name                     = "${local.name}-db-bootstrap"
+  is_service               = false
+  image                    = "public.ecr.aws/docker/library/postgres:17-alpine"
   command = ["sh", "-c", join(" && ", [
     "echo \"$BOOTSTRAP_SQL_B64\" | base64 -d > /tmp/bootstrap.sql",
     "echo \"$SYNC_SQL_B64\" | base64 -d > /tmp/sync.sql",

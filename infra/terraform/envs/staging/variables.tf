@@ -13,9 +13,37 @@ variable "environment" {
   default = "staging"
 }
 
-variable "github_repository" {
+# GitHub identity for the OIDC trust of the deploy role (see ../../modules/github_oidc_subjects).
+# Numeric ids make the subject immutable (repo/owner renames cannot be re-registered by others).
+variable "github_owner" {
   type    = string
-  default = "matuspalencik123456789-stack/fuchs"
+  default = "matuspalencik123456789-stack"
+}
+
+variable "github_owner_id" {
+  type    = string
+  default = "271151704"
+}
+
+variable "github_repository_name" {
+  type    = string
+  default = "fuchs"
+}
+
+variable "github_repository_id" {
+  type    = string
+  default = "1477607508"
+}
+
+variable "github_subject_format" {
+  description = "\"immutable\" (repositories created after 2026-07-15) or \"legacy\"; must match the token GitHub actually issues."
+  type        = string
+  default     = "immutable"
+}
+
+variable "trusted_branch" {
+  description = "The single protected branch allowed to deploy (no default: must be chosen deliberately, see README)."
+  type        = string
 }
 
 variable "domain_name" {

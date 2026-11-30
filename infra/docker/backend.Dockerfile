@@ -2,8 +2,8 @@
 # Official Docker images via a mirror. Default ECR Public (AWS); CI passes mirror.gcr.io/library
 # because anonymous ECR Public pulls from shared GitHub runner IPs hit its data limit (429).
 ARG BASE_REGISTRY=public.ecr.aws/docker/library
-FROM ${BASE_REGISTRY}/python:3.13-slim AS build
-COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /usr/local/bin/uv
+FROM ${BASE_REGISTRY}/python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS build
+COPY --from=ghcr.io/astral-sh/uv:0.11.32@sha256:df4cae8f3a96d175e2e5f992e597550000edbe78fdc2594d5cd8de1a217f504c /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
@@ -13,7 +13,7 @@ COPY alembic ./alembic
 COPY alembic.ini ./
 RUN uv sync --frozen --no-dev
 
-FROM ${BASE_REGISTRY}/python:3.13-slim
+FROM ${BASE_REGISTRY}/python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 # pip is not needed at runtime (dependencies live in /app/.venv) and vendors
 # libraries that scanners flag; remove it to shrink the attack surface.
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/* \

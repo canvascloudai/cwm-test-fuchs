@@ -18,11 +18,17 @@ from typing import Protocol
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from adpilot.core.config import KmsProvider, Settings
+
 _NONCE = 12
 
 
 class DecryptionError(Exception):
     """Raised for any authentication failure; never reveals which part failed."""
+
+
+class KeyProviderUnavailable(RuntimeError):
+    """No key provider is configured for this environment; encryption fails closed."""
 
 
 class KeyProvider(Protocol):
@@ -61,6 +67,33 @@ class LocalKeyProvider:
             return self._aead.decrypt(wrapped[:_NONCE], wrapped[_NONCE:], key_id.encode())
         except InvalidTag as exc:
             raise DecryptionError("cannot unwrap data key") from exc
+
+
+class UnavailableKeyProvider:
+    """Deployed environments without a real KMS provider (staging until AWS KMS lands).
+    Every operation raises, so no secret is ever sealed with a development key."""
+
+    key_id = "unavailable"
+
+    async def generate_data_key(self) -> tuple[bytes, bytes]:
+        raise KeyProviderUnavailable("no KMS key provider is configured in this environment")
+
+    async def unwrap(self, wrapped: bytes, key_id: str) -> bytes:
+        raise KeyProviderUnavailable("no KMS key provider is configured in this environment")
+
+
+def build_key_provider(settings: Settings) -> KeyProvider:
+    """The only constructor used by application code. Settings validation has already
+    refused `local` outside local/ci and `aws` (not implemented)."""
+    match settings.kms_provider:
+        case KmsProvider.LOCAL:
+            if settings.local_kms_master_key_b64 is None:
+                raise KeyProviderUnavailable("ADP_LOCAL_KMS_MASTER_KEY_B64 is not set")
+            return LocalKeyProvider.from_b64(settings.local_kms_master_key_b64.get_secret_value())
+        case KmsProvider.UNAVAILABLE:
+            return UnavailableKeyProvider()
+        case _:
+            raise KeyProviderUnavailable(f"unsupported KMS provider {settings.kms_provider!r}")
 
 
 @dataclass(frozen=True, slots=True)

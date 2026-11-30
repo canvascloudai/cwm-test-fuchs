@@ -55,9 +55,10 @@ data "aws_iam_policy_document" "ecs_tasks_assume" {
 
 # Execution role: pull image, write logs, read ONLY this service's secrets.
 resource "aws_iam_role" "execution" {
-  name               = "${var.name}-exec"
-  path               = "/adpilot/"
-  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+  name                 = "${var.name}-exec"
+  path                 = var.iam_path
+  permissions_boundary = var.permissions_boundary_arn
+  assume_role_policy   = data.aws_iam_policy_document.ecs_tasks_assume.json
 }
 
 resource "aws_iam_role_policy_attachment" "execution_base" {
@@ -89,9 +90,10 @@ resource "aws_iam_role_policy" "execution_secrets" {
 
 # Task role: what the application itself may call. Empty unless a policy is given.
 resource "aws_iam_role" "task" {
-  name               = "${var.name}-task"
-  path               = "/adpilot/"
-  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+  name                 = "${var.name}-task"
+  path                 = var.iam_path
+  permissions_boundary = var.permissions_boundary_arn
+  assume_role_policy   = data.aws_iam_policy_document.ecs_tasks_assume.json
 }
 
 resource "aws_iam_role_policy" "task" {

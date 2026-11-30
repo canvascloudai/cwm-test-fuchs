@@ -53,38 +53,53 @@ Why first: every invariant (tenant isolation, audit, idempotent jobs, encrypted 
 
 Explicitly **not** in M0: real ad platform calls, real LLM calls in CI, billing.
 
-## 2a. M0 status (updated 2026-11-30, after Q-14/Q-01 decisions)
+## 2a. M0 status (updated 2026-11-30, M0 finalization)
 
-**Verdict: M0 functionality is complete and verified locally and in CI; M0 is NOT fully closed** because
-the staging environment has not been applied (no AWS account access yet — Q-21).
+**M0: NOT FULLY CLOSED – STAGING NOT DEPLOYED.** Code: **M0 CODE COMPLETE – AWS DEPLOYMENT PENDING**
+on local verification — provisional until the GitHub Actions run of these changes (including the
+first actionlint run) is green. M0 is **not fully closed**:
+staging has never been planned, applied or deployed (no AWS account access — Q-21), so the exit
+criterion "deploy to staging via pipeline" is unmet. Nothing below is verified on real AWS or Amazon RDS.
 
-### Done and verified
-| # | Deliverable | Evidence |
-|---|---|---|
-| 1 | Monorepo + CI gates | `ci.yml`: ruff, mypy --strict, import-linter, OpenAPI drift, ESLint, tsc, vitest, build, browser E2E, secret scan, dependency audits, image builds + Trivy |
-| 2 | Compose stack, `make dev` | `infra/compose/` |
-| 3 | Baseline schema: RLS (forced) on every tenant table, composite FKs, audit hash chain, workflow tables, Procrastinate | migrations 0001–0004; schema lint tests |
-| 4 | Tenant context (HTTP, DB hook, jobs), fail-closed | isolation suite incl. OpenAPI-driven sweep over every org-scoped endpoint |
-| 5 | `access.authorize`, system roles | seed-vs-code test |
-| 6 | BFF login/logout, Redis sessions, CSRF/Origin, org shell | browser E2E against Keycloak 26.8.2 |
-| 7 | Workflow engine: start/step/wait/signal/cancel/retry, **pause/resume** | 89 backend tests incl. SIGKILL crash recovery |
-| 8 | Envelope encryption (local provider), SSRF-safe fetch | unit tests |
-| 9 | **Nonce-based CSP** | E2E asserts zero violations; negative test confirmed blocking |
-| 10 | **Docker image builds in CI** (backend, web, Keycloak) with non-root smoke tests and Trivy gates | `ci.yml` images matrix |
-| 11 | **Queue load test** | `spikes/loadtest-queue-2026-11-30.md` (shared 4-vCPU host — re-run on staging) |
-| 12 | **RDS-compatible role model** (no BYPASSRLS) | ADR-0019; bootstrap runs as a non-superuser admin in every test run |
-| 13 | Fixes found during M0 hardening: first-login race (HTTP 500), timestamptz binding, prerendered 404 under CSP, untracked `public/` in images | regression tests / CI |
+"Verified" means: executed locally in this repository's build environment and/or in GitHub Actions.
+Changes made during M0 finalization are verified **locally only** until a CI run on the pushed commit
+confirms them.
+
+### Done
+| # | Deliverable | Evidence | Verified |
+|---|---|---|---|
+| 1 | Monorepo + CI gates | `ci.yml`: ruff, mypy --strict, import-linter, OpenAPI drift, ESLint, tsc, vitest, build, browser E2E, secret scan, dependency audits, image builds + Trivy, **actionlint + pin check** | local + CI (actionlint: CI only, not yet run) |
+| 2 | Compose stack, `make dev` | `infra/compose/` | local |
+| 3 | Baseline schema: forced RLS, composite FKs, audit hash chain, workflow tables, Procrastinate | migrations 0001–0006 (0006 = forward fix for databases created by the original, pre-ADR-0019 0001; upgrade-path equivalence test); schema lint | local (+ CI for 0001–0004) |
+| 4 | Tenant context (HTTP, DB hook, jobs), fail-closed | isolation suite incl. OpenAPI-driven sweep | local + CI |
+| 5 | `access.authorize`, system roles | seed-vs-code test | local + CI |
+| 6 | BFF login/logout, Redis sessions, CSRF/Origin, org shell | browser E2E against Keycloak 26.8.2 | local + CI |
+| 7 | Workflow engine incl. pause/resume, crash recovery | integration tests incl. SIGKILL | local + CI |
+| 8 | Envelope encryption (local provider), SSRF-safe fetch; **KMS fail-closed**: `local` only in local/ci, staging/production default `unavailable` | unit tests | local |
+| 9 | Nonce-based CSP | E2E asserts zero violations | local + CI |
+| 10 | Docker image builds in CI, non-root, Trivy gates: CRITICAL blocking **incl. unfixed**; fixable HIGH blocking for own images; all HIGH reported | `ci.yml` images matrix | local (new gate split: not yet in CI) |
+| 11 | Queue load test | `spikes/loadtest-queue-2026-11-30.md` (shared 4-vCPU host) + staging runbook | local |
+| 12 | RDS-compatible role model (no BYPASSRLS) | ADR-0019; bootstrap as non-superuser admin every test run | local + CI (not on RDS) |
+| 13 | **Worker observability baseline**: `platform.emit_queue_metrics` (EMF: depth, oldest age, running, stalled, failed, retried, active workers, heartbeat age, start-latency p95, workflow failures; serialised by queueing lock + run lock, no retry), CloudWatch alarms (`Maximum`, duplicate-safe); no `PutMetricData` needed (EMF via logs). OTel is wired in the worker but **off in staging** (no collector yet) | unit + integration tests; Terraform validate | local (CloudWatch: not on AWS) |
+| 14 | **`/readyz`**: DB reachable, schema present, DB revision vs Alembic head (DB ahead stays ready) | 4 integration cases + DB-ahead case | local |
+| 15 | **AWS CI trust hardening**: exact immutable OIDC subjects, no PR/fork access, plan/apply state split, scoped plan read policy (no ReadOnlyAccess), apply role guard rails, staging permissions boundary, PassRole per role/service, split apply policy (IAM size limit), state bucket without Bucket Key (KMS encryption-context condition) | `terraform test` 13 runs; IAM scenario check 45 cases (local evaluator); S3 operation inventory of `init`/`plan` recorded with Terraform 1.13.5 against an S3 emulator; workflow trust check; Trivy IaC | local — **plan role NOT verified operational on AWS** (Access Analyzer, policy simulator, real `plan`, real tokens: not run) |
+| 16 | **Supply chain**: actions pinned to commit SHAs, all images pinned to digests, Dependabot, pinned pip-audit | `scripts/check-workflow-pins.sh` | local |
 
 ### Outstanding (not complete)
 | Item | Status | Blocked by |
 |---|---|---|
-| **Staging on AWS** | Terraform written, `validate` + Trivy IaC scan clean, **never planned or applied**; `deploy-staging.yml` never run | Q-21: AWS account, Route 53 zone, GitHub `staging` environment |
-| Load test on staging (Fargate + RDS) | not run | staging |
-| AWS KMS key provider in code (credentials encryption) | not implemented (local provider only; production refuses it) | planned with M4 integrations |
-| OTel traces on AWS (ADOT → X-Ray) | not implemented; logs/metrics/alarms are in Terraform | follow-up |
+| **Staging on AWS** | Terraform written + statically verified, never planned/applied; `deploy-staging.yml` never run | Q-21: AWS account, Route 53 zone, protected trusted branch, GitHub `staging` environment |
+| OIDC subject verification with a real token | `oidc-subject-check` workflow written, not run | trusted branch + `TRUSTED_BRANCH` variable |
+| IAM Access Analyzer validation | `scripts/validate-iam-policies.sh` written; rendering verified offline | AWS credentials |
+| Load test on staging-class RDS | runbook written, not run | staging |
+| CI run of the M0-finalization changes (incl. first actionlint run) | not run | permission to push |
+| AWS KMS key provider in code | not implemented; staging runs with `unavailable` (fail closed) | planned with M4 integrations |
+| OTel traces on AWS (ADOT → X-Ray) | not implemented | follow-up |
+| `/readyz` checks Redis | not implemented. (The `api` ECS container **liveness** check on `/healthz` exists — `envs/staging/ecs.tf`; readiness is deliberately not used for ECS health so a pending migration never kills running tasks.) | follow-up |
 | Email delivery of invitations | not implemented (link shown once) | M1/M2 |
-| `actionlint` for workflows | not run (tool download not permitted in the build sandbox) | add to CI |
-| Keycloak upstream HIGH finding (Guava in 26.8.2) | reported, not gated | upstream patch (Q-22) |
+| Keycloak HIGH (Guava 33.6.0 → 33.7.2, CVE-2026-102554) | documented; no patched upstream image exists (not even nightly); options A–D in the findings report | Q-22 decision |
+| ADR-0020 data-classification gate | accepted; **enforcement planned for M1 step 1** | M1 (not started) |
+| Q-08 AI data terms | **open**; no customer data to external models | CTO + Legal |
 
 ## 3. Release strategy
 

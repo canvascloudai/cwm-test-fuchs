@@ -1,10 +1,12 @@
 module "network" {
-  source             = "../../modules/network"
-  name               = local.name
-  cidr               = "10.40.0.0/16"
-  az_count           = 2
-  single_nat_gateway = true # staging cost trade-off: one NAT gateway (~30 USD/month + traffic)
-  logs_kms_key_arn   = aws_kms_key.data.arn
+  source                   = "../../modules/network"
+  name                     = local.name
+  cidr                     = "10.40.0.0/16"
+  az_count                 = 2
+  single_nat_gateway       = true # staging cost trade-off: one NAT gateway (~30 USD/month + traffic)
+  logs_kms_key_arn         = aws_kms_key.data.arn
+  iam_path                 = local.iam_path
+  permissions_boundary_arn = local.permissions_boundary_arn
 }
 
 # --------------------------------------------------------------- security groups
