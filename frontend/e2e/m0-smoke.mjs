@@ -1,4 +1,5 @@
 // M0 end-to-end smoke test against a running local stack (Keycloak + api + worker + web).
+// The web app must be a production build (`make web-prod`): the dev server's CSP is relaxed.
 //   node e2e/m0-smoke.mjs            (BASE_URL defaults to http://localhost:3000)
 // Exercises: OIDC login via BFF, HttpOnly session, org creation, client creation,
 // demo workflow (ADK agent via fake model) + human ack, invitation of a second user,
@@ -42,7 +43,12 @@ try {
   const pageResponse = await page.request.get(`${BASE}/select-organization`);
   const csp = pageResponse.headers()["content-security-policy"] ?? "";
   assert.match(csp, /script-src 'self' 'nonce-[A-Za-z0-9+/=]+' 'strict-dynamic'/);
-  assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval/);
+  assert.doesNotMatch(
+    csp,
+    /unsafe-inline|unsafe-eval/,
+    "CSP allows unsafe-*: this looks like the dev server (`pnpm dev` / `make web`). " +
+      "Run the smoke test against a production build: `make web-prod` (or `pnpm build && pnpm start`).",
+  );
 
   await page.fill("#org-name", `Acme ${slug}`);
   await page.fill("#org-slug", slug);
