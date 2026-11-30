@@ -108,12 +108,14 @@ Run `scripts/github-staging-foundation.sh` with your own admin `gh` login; every
 5. Actions → **oidc-subject-check** on `main`; the printed `sub` values must equal
    STAGING_READINESS.md §2.
 6. Render and validate the IAM documents with an admin session (read-only API):
-   `scripts/validate-iam-policies.sh render <account> adpilot-tfstate-<account> <zone-id> main` then
+   `scripts/validate-iam-policies.sh render <account> adpilot-tfstate-<account> <zone-id|-> main` then
    `scripts/validate-iam-policies.sh validate` — must report no ERROR/SECURITY_WARNING.
 
 ## Prerequisites
 * An AWS account dedicated to staging (separate from production), admin access for the one-time bootstrap.
-* A public Route 53 hosted zone for the staging domain (e.g. `staging.adpilot.example`).
+* **Bootstrap does not need a domain.** A public Route 53 hosted zone for the staging domain
+  (e.g. `staging.<your-domain>`) is needed only before the **staging** plan/deploy — see
+  "Adding the staging domain later" below.
 * Terraform ≥ 1.11 (1.13.5 used for verification), AWS CLI v2.
 * GitHub repository admin rights (environments, variables).
 
@@ -123,12 +125,24 @@ Run `scripts/github-staging-foundation.sh` with your own admin `gh` login; every
 ```bash
 cd infra/terraform/bootstrap
 terraform init
-cp terraform.tfvars.example terraform.tfvars   # state bucket, zone id, trusted_branch
+cp terraform.tfvars.example terraform.tfvars   # state bucket, trusted_branch (zone id optional)
 terraform plan -out tfplan && terraform apply tfplan
 ```
 Outputs: state bucket, plan/apply role ARNs. Bootstrap keeps **local** state; store `terraform.tfstate`
 securely or migrate it into the bucket (add an `s3` backend block with key `bootstrap/terraform.tfstate`
 and run `terraform init -migrate-state`).
+
+### 1a. Adding the staging domain later (before any staging plan)
+Bootstrap without `staging_route53_zone_id` gives the CI roles **no Route 53 permission at all** (never
+a wildcard zone). Once a domain exists and its public hosted zone is delegated:
+1. set `staging_route53_zone_id = "<bare zone id>"` in `bootstrap/terraform.tfvars`;
+2. `terraform plan` in `bootstrap` — the only expected change is one `Route53StagingZone` statement
+   added to `adpilot-terraform-plan-read` (read on that zone) and to
+   `adpilot-terraform-apply-staging-resources` (read + `ChangeResourceRecordSets` on that zone);
+3. review and approve the apply.
+
+The **staging** stack keeps `domain_name` and `route53_zone_id` mandatory and validated (no default,
+empty or wildcard values rejected): staging cannot be planned or deployed before DNS is configured.
 
 ### 2. Configure GitHub
 * Environment **`staging`** and branch protection as in "Before bootstrap".

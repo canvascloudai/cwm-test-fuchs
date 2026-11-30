@@ -35,15 +35,21 @@ jobs:
             terraform -chdir="$d" validate
             echo "::endgroup::"
           done
-      - name: Policy and OIDC-subject tests (offline, no providers)
+      - name: Policy, OIDC-subject and bootstrap tests (offline; bootstrap uses a mocked provider)
         run: |
-          for d in infra/terraform/modules/github_oidc_subjects infra/terraform/modules/ci_iam_policies; do
+          for d in infra/terraform/modules/github_oidc_subjects infra/terraform/modules/ci_iam_policies infra/terraform/bootstrap; do
+            terraform -chdir="$d" init -backend=false -input=false > /dev/null
             terraform -chdir="$d" test
           done
       - name: IAM attack/acceptance scenarios on the rendered documents (local evaluator, not AWS)
         run: |
+          # with a staging hosted zone, and without one (bootstrap before a domain exists)
           scripts/validate-iam-policies.sh render 123456789012 adpilot-tfstate-123456789012 Z0000000000000000000 main
           python3 scripts/check-iam-scenarios.py .iam-policies
+          rm -rf .iam-policies
+          scripts/validate-iam-policies.sh render 123456789012 adpilot-tfstate-123456789012 - main
+          python3 scripts/check-iam-scenarios.py .iam-policies
+          if grep -l route53 .iam-policies/*.json; then echo "::error::Route 53 permissions without a zone"; exit 1; fi
       - name: IaC security scan (Trivy misconfiguration)
         run: |
           docker run --rm -v "$PWD/infra/terraform:/src:ro" ghcr.io/aquasecurity/trivy:0.67.2@sha256:e2b22eac59c02003d8749f5b8d9bd073b62e30fefaef5b7c8371204e0a4b0c08 \

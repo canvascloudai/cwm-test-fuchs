@@ -3,7 +3,8 @@
 # with IAM Access Analyzer. The AWS part needs credentials of an administrator and is a MANUAL
 # pre-bootstrap step (see infra/terraform/README.md); it is not run in CI.
 #
-#   scripts/validate-iam-policies.sh render  <account_id> <state_bucket> <route53_zone_id> <trusted_branch>
+#   scripts/validate-iam-policies.sh render  <account_id> <state_bucket> <route53_zone_id|-> <trusted_branch>
+#     (use "-" for the zone while no staging domain exists: the CI roles then get no Route 53 access)
 #   scripts/validate-iam-policies.sh validate                     # uses the rendered files
 #
 # Rendering is offline: a provider-free `terraform plan` of a throw-away root module (no apply,
@@ -14,6 +15,7 @@ out="${POLICY_OUT_DIR:-$here/.iam-policies}"
 
 render() {
   local account="$1" bucket="$2" zone="$3" branch="$4"
+  [ "$zone" = "-" ] && zone=""
   local work; work="$(mktemp -d)"
   mkdir -p "$out"
   cat > "$work/main.tf" <<HCL
