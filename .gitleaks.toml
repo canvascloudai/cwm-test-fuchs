@@ -1,0 +1,11 @@
+# Secret scanning config (CI "security" job). Extends the default ruleset.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Local-development fixtures with documented dev-only values (never used outside docker compose / CI)"
+paths = [
+  '''^infra/compose/app\.env$''',
+  '''^infra/compose/keycloak/adpilot-realm\.json$''',
+  '''^frontend/\.env\.example$''',
+]
