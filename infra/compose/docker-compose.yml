@@ -1,0 +1,98 @@
+# Local development stack (DEPLOYMENT_ARCHITECTURE.md §2).
+#
+#   docker compose -f infra/compose/docker-compose.yml up -d            # infrastructure only
+#   docker compose -f infra/compose/docker-compose.yml --profile app up  # + api, worker, web (Linux: host network)
+#
+# All credentials below are local-development values, never used elsewhere.
+name: adpilot
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: postgres
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ../db/bootstrap.sql:/bootstrap/bootstrap.sql:ro
+      - ./postgres-init.sh:/docker-entrypoint-initdb.d/10-adpilot.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d adpilot"]
+      interval: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+
+  minio:
+    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: adpilot
+      MINIO_ROOT_PASSWORD: adpilot-dev-secret
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [miniodata:/data]
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_HTTP_PORT: "8080"
+    ports: ["8080:8080"]
+    volumes:
+      - ./keycloak/adpilot-realm.json:/opt/keycloak/data/import/adpilot-realm.json:ro
+
+  mailpit:
+    image: axllent/mailpit:v1.27
+    ports: ["8025:8025", "1025:1025"]
+
+  otel-lgtm:
+    image: grafana/otel-lgtm:0.11.10
+    ports: ["3001:3000", "4317:4317", "4318:4318"]
+
+  # ---- application (profile "app"); host networking so the browser, the BFF and
+  # the API all see Keycloak at the same issuer URL (http://localhost:8080).
+  migrate:
+    profiles: ["app"]
+    build: { context: ../../backend, dockerfile: ../infra/docker/backend.Dockerfile }
+    network_mode: host
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      ADP_DB_MIGRATOR_URL: postgresql+psycopg://adpilot_migrator:migrator@localhost:5432/adpilot
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    profiles: ["app"]
+    build: { context: ../../backend, dockerfile: ../infra/docker/backend.Dockerfile }
+    network_mode: host
+    command: ["uvicorn", "--factory", "adpilot.main_api:app", "--host", "0.0.0.0", "--port", "8000"]
+    env_file: [./app.env]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  worker:
+    profiles: ["app"]
+    build: { context: ../../backend, dockerfile: ../infra/docker/backend.Dockerfile }
+    network_mode: host
+    command: ["python", "-m", "adpilot.main_worker"]
+    env_file: [./app.env]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  web:
+    profiles: ["app"]
+    build: { context: ../../frontend, dockerfile: ../infra/docker/frontend.Dockerfile }
+    network_mode: host
+    env_file: [./app.env]
+    depends_on: [api]
+
+volumes:
+  pgdata:
+  miniodata:

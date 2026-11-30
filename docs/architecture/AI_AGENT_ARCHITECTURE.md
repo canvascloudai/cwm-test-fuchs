@@ -13,7 +13,7 @@ The core design rule: **workflows decide *what happens next*; agents decide *wha
 
 Consequence: the "Orchestrator Agent" is **not** an autonomous LLM that drives everything. It is split into (a) the deterministic workflow engine, which orchestrates, and (b) a small LLM **intent router/planner** used only when a user issues a free-text request ("draft a TikTok campaign for the spring sale"), whose output is a *typed workflow start request* that the user confirms. See ADR-0006.
 
-## 2. Frameworks: Google ADK and Gwenflow
+## 2. Frameworks: Google ADK (Gwenflow evaluated and rejected)
 
 Verified 2026-11-30 ([ADVERTISING_API_FEASIBILITY.md §5](ADVERTISING_API_FEASIBILITY.md#5-ai-framework-verification)):
 
@@ -23,9 +23,9 @@ Verified 2026-11-30 ([ADVERTISING_API_FEASIBILITY.md §5](ADVERTISING_API_FEASIB
 **Decision (ADR-0006):**
 * **ADK is the agent runtime** for reasoning agents, wrapped behind ADPILOT's `AgentRuntime` port so it can be replaced.
 * **ADK's graph workflow runtime is *not* used for business workflows.** Business workflows need Postgres-durable state, tenant context, human approval waits of days, and audit — owned by ADPILOT's workflow engine (ADR-0005). ADK multi-agent composition may be used *inside a single workflow step* (e.g., a creative generator + critic loop) where state is ephemeral.
-* **Gwenflow is not adopted in MVP.** It duplicates ADK's role (agent loop, tools, structured output, flows), is alpha-status with a small maintainer base, and its durability requires Temporal, which we deliberately do not run. Running two agent frameworks doubles prompt/tool/tracing conventions for no capability gain. Re-evaluation trigger: if ADK fails the M0 spike (custom model adapter, structured output reliability, callback guardrails), Gwenflow is the first fallback candidate because its provider abstraction is simple and its structured output is Pydantic-native.
+* **Gwenflow is not adopted in MVP.** It duplicates ADK's role (agent loop, tools, structured output, flows), is alpha-status with a small maintainer base, and its durability requires Temporal, which we deliberately do not run. Running two agent frameworks doubles prompt/tool/tracing conventions for no capability gain. If ADK fails the M0 spike (custom model adapter, structured output reliability, callback guardrails), the fallback is ADK's LiteLLM connector or a thin in-house agent loop — not Gwenflow (product owner decision, 2026-11-30).
 
-**So how do "ADK and Gwenflow work together"?** They do not, by design. If both were required by a stakeholder, the only coherent split would be Gwenflow for in-step DAG fan-out and ADK for single agents — and that split has no advantage over ADK alone. This is recorded as a challenged requirement in [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md) Q-02.
+**So how do "ADK and Gwenflow work together"?** They do not, by design. If both were required by a stakeholder, the only coherent split would be Gwenflow for in-step DAG fan-out and ADK for single agents — and that split has no advantage over ADK alone. Product owner confirmed on 2026-11-30: ADK only, no Gwenflow (Q-02 closed).
 
 ## 3. Orchestration model
 

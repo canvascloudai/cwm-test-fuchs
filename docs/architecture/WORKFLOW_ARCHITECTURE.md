@@ -111,6 +111,6 @@ Procrastinate marks jobs `failed` after max attempts (they remain in the jobs ta
 * Traces: job span linked to the originating request trace (trace context stored in job args metadata).
 * Dashboards: Jobs, Workflows, Ad Operations, Sync Freshness, AI Cost.
 
-## 11. Gwenflow and background execution
+## 11. Agent framework and background execution
 
-Gwenflow is not part of the MVP stack (ADR-0006). If adopted later, it would run **inside a single workflow step** (in-process DAG within one job), with no persistence of its own; durability, retries and tenant context remain owned by this engine. Gwenflow's optional Temporal-based durability would not be used since ADPILOT does not run Temporal.
+Gwenflow is not part of the stack (ADR-0006; product owner decision 2026-11-30). Durability, retries and tenant context are owned by this engine; ADK agents run inside individual steps.

@@ -53,6 +53,22 @@ Why first: every invariant (tenant isolation, audit, idempotent jobs, encrypted 
 
 Explicitly **not** in M0: real ad platform calls, real LLM calls in CI, billing.
 
+## 2a. M0 status (2026-11-30)
+
+| # | Deliverable | Status |
+|---|---|---|
+| 1 | Monorepo + CI static gates | Done — `.github/workflows/ci.yml` (ruff, mypy strict, import-linter, OpenAPI drift, ESLint, tsc, vitest, build, e2e, secret scan, dependency audits) |
+| 2 | Compose stack, `make dev` | Done — `infra/compose/docker-compose.yml`, `Makefile` |
+| 3 | Alembic baseline with roles, RLS, audit chain, workflow tables, Procrastinate schema | Done |
+| 4 | Tenant context (HTTP, DB hook, jobs), fail-closed | Done |
+| 5 | `access.authorize` + seeded system roles | Done |
+| 6 | Next.js BFF login/logout, Redis sessions, `/api` proxy with CSRF/Origin, org selector, nav shell | Done — verified by browser E2E against Keycloak |
+| 7 | Workflow engine v0 + demo workflow with ADK agent on fake model | Done — incl. SIGKILL crash recovery test |
+| 8 | Envelope encryption, SSRF-safe fetch | Done (local key provider; AWS KMS provider lands with M4 integrations) |
+| 9 | Tenant isolation suite + schema lint (blocking) | Done — OpenAPI-driven sweep over every org-scoped endpoint |
+| 10 | Staging via Terraform | **Not done** — blocked by Q-14 (cloud provider) and cloud credentials; no unvalidated IaC was written |
+| 11 | Spike reports Q-03, Q-04 | Done — `spikes/` |
+
 ## 3. Release strategy
 
 * Private alpha (internal agency + 2–3 friendly agencies) after M5.

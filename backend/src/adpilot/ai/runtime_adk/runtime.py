@@ -1,0 +1,173 @@
+"""Agent runtime port (AI_AGENT_ARCHITECTURE.md §3, ADR-0006).
+
+`run_agent` executes one ADK agent for one workflow step:
+  * ephemeral in-memory ADK session (durable state lives in our tables);
+  * read-only tools bound to the tenant context by closure; a before_tool_callback
+    enforces the per-agent allow-list and a tool-call budget;
+  * structured output validated with Pydantic (one validation, no silent coercion);
+  * `agent_runs` row records input, output, models, tokens, status.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import uuid
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any, TypeVar
+
+from google.adk.agents import LlmAgent
+from google.adk.runners import Runner
+from google.adk.sessions import InMemorySessionService
+from google.adk.tools.function_tool import FunctionTool
+from google.genai import types
+from pydantic import BaseModel, ValidationError
+from sqlalchemy import update
+
+from adpilot.ai.model_router.router import CallRecord, ModelRouter
+from adpilot.ai.models import AgentRun
+from adpilot.ai.runtime_adk.router_llm import RouterLlm
+from adpilot.core.db import get_database
+from adpilot.core.ids import new_id
+from adpilot.core.tenancy import require_context
+
+InT = TypeVar("InT", bound=BaseModel)
+OutT = TypeVar("OutT", bound=BaseModel)
+
+
+class AgentOutputInvalid(Exception):
+    pass
+
+
+class AgentBudgetExceeded(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class AgentDefinition[InT: BaseModel, OutT: BaseModel]:
+    key: str
+    version: int
+    task: str  # model router task class
+    instruction: str
+    input_model: type[InT]
+    output_model: type[OutT]
+    allowed_tools: frozenset[str] = frozenset()
+    max_tool_calls: int = 8
+
+
+@dataclass
+class AgentResult[OutT: BaseModel]:
+    output: OutT
+    agent_run_id: uuid.UUID
+    model_ids: list[str] = field(default_factory=list)
+    tokens_in: int = 0
+    tokens_out: int = 0
+
+
+async def run_agent[InT: BaseModel, OutT: BaseModel](
+    definition: AgentDefinition[InT, OutT],
+    agent_input: InT,
+    *,
+    router: ModelRouter,
+    tools: Sequence[Callable[..., Any]] = (),
+    workflow_run_id: uuid.UUID | None = None,
+    step_id: uuid.UUID | None = None,
+    abort_signal: asyncio.Event | None = None,
+) -> AgentResult[OutT]:
+    ctx = require_context()
+    run_id = new_id()
+    tool_names = {t.__name__ for t in tools}
+    if not tool_names <= definition.allowed_tools:
+        raise PermissionError(
+            f"tools not allowed for {definition.key}: {sorted(tool_names - definition.allowed_tools)}"
+        )
+
+    async with get_database().transaction() as session:
+        session.add(
+            AgentRun(
+                id=run_id,
+                organization_id=ctx.organization_id,
+                workflow_run_id=workflow_run_id,
+                step_id=step_id,
+                agent_key=definition.key,
+                agent_version=definition.version,
+                status="running",
+                input=agent_input.model_dump(mode="json"),
+            )
+        )
+
+    calls: list[CallRecord] = []
+
+    async def _collect(record: CallRecord) -> None:
+        calls.append(record)
+
+    scoped_router = ModelRouter(providers=router.providers, routes=router.routes, on_call=[*router.on_call, _collect])
+    tool_calls = 0
+
+    def guard(tool: Any, args: dict[str, Any], tool_context: Any) -> dict[str, Any] | None:
+        nonlocal tool_calls
+        tool_calls += 1
+        if tool.name not in definition.allowed_tools:
+            return {"error": f"tool {tool.name} is not allowed"}
+        if tool_calls > definition.max_tool_calls:
+            return {"error": "tool call budget exhausted; answer with the information you have"}
+        return None  # proceed
+
+    agent = LlmAgent(
+        name=definition.key,
+        model=RouterLlm(model=f"router:{definition.task}", task=definition.task, router=scoped_router),
+        instruction=definition.instruction,
+        tools=[FunctionTool(t) for t in tools],
+        output_schema=definition.output_model,
+        before_tool_callback=guard,
+    )
+    runner = Runner(agent=agent, app_name="adpilot", session_service=InMemorySessionService())
+    user_id = str(ctx.actor.user_id or "system")
+    adk_session = await runner.session_service.create_session(app_name="adpilot", user_id=user_id)
+    message = types.Content(role="user", parts=[types.Part(text=agent_input.model_dump_json())])
+
+    final_text: str | None = None
+    status, output_json, errors = "failed", None, None
+    try:
+        async for event in runner.run_async(
+            user_id=user_id, session_id=adk_session.id, new_message=message, abort_signal=abort_signal
+        ):
+            if event.is_final_response() and event.content and event.content.parts:
+                texts = [p.text for p in event.content.parts if p.text and not p.thought]
+                if texts:
+                    final_text = "".join(texts)
+        if abort_signal is not None and abort_signal.is_set():
+            status = "cancelled"
+            raise asyncio.CancelledError("agent run aborted")
+        if final_text is None:
+            raise AgentOutputInvalid("agent produced no final response")
+        try:
+            output = definition.output_model.model_validate_json(final_text)
+        except ValidationError as exc:
+            errors = json.loads(exc.json())
+            raise AgentOutputInvalid(f"output failed schema validation: {exc.error_count()} errors") from exc
+        status, output_json = "succeeded", output.model_dump(mode="json")
+        return AgentResult(
+            output=output,
+            agent_run_id=run_id,
+            model_ids=sorted({c.model_id for c in calls if c.status == "ok"}),
+            tokens_in=sum(c.tokens_in for c in calls),
+            tokens_out=sum(c.tokens_out for c in calls),
+        )
+    finally:
+        async with get_database().transaction() as session:
+            await session.execute(
+                update(AgentRun)
+                .where(AgentRun.id == run_id)
+                .values(
+                    status=status,
+                    output=output_json,
+                    validation_errors=errors,
+                    model_ids=sorted({c.model_id for c in calls}),
+                    tokens_in=sum(c.tokens_in for c in calls),
+                    tokens_out=sum(c.tokens_out for c in calls),
+                    finished_at=datetime.now(UTC),
+                )
+            )

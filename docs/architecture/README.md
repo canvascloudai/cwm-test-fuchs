@@ -42,7 +42,7 @@ ADPILOT is a multi-tenant, AI-assisted advertising operations SaaS for digital m
 | [0003](adr/0003-tenant-isolation-rls.md) | Shared-schema multi-tenancy with PostgreSQL RLS + composite tenant FKs | Accepted |
 | [0004](adr/0004-identity-oidc-bff.md) | External OIDC IdP, Next.js BFF sessions, authorization owned by ADPILOT | Accepted (vendor pending) |
 | [0005](adr/0005-workflows-and-jobs.md) | Postgres-persisted workflow engine + Procrastinate job queue; Temporal deferred | Accepted |
-| [0006](adr/0006-agent-runtime-adk.md) | Google ADK as agent runtime behind an internal port; Gwenflow not adopted for MVP | Accepted |
+| [0006](adr/0006-agent-runtime-adk.md) | Google ADK as agent runtime behind an internal port; Gwenflow not adopted | Accepted (confirmed) |
 | [0007](adr/0007-model-router.md) | In-house model router over official provider SDKs | Accepted |
 | [0008](adr/0008-money-representation.md) | Money as BIGINT micros + ISO-4217 currency | Accepted |
 | [0009](adr/0009-ad-operations-gateway.md) | Single ad-platform mutation gateway with intent ledger and reconciliation | Accepted |

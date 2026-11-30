@@ -5,9 +5,9 @@ Each item states the default the architecture currently assumes, so work can pro
 | ID | Question | Current default / assumption | Impact if changed | Owner | Decide by |
 |---|---|---|---|---|---|
 | Q-01 | **Production IdP vendor**: managed (Auth0, Zitadel Cloud, WorkOS, Cognito) vs self-hosted Keycloak | Managed OIDC provider with EU data residency, SSO federation for Enterprise; Keycloak in local/CI. Selection criteria: EU residency, SAML/OIDC federation, MFA/passkeys, back-channel logout, pricing at 5k MAU, export of users | Low (standard OIDC; claims normalisation adapter) | CTO | M0 week 2 |
-| Q-02 | **Gwenflow requirement**: is there a business reason (existing expertise, partner, contract) to use Gwenflow? | Not adopted; ADK only (ADR-0006). Gwenflow is alpha, overlaps ADK, and its durability depends on Temporal | Medium: second agent framework conventions | Product + CTO | M0 week 1 |
-| Q-03 | ADK 2.x: custom `BaseLlm` subclass with tool calling + structured output via our router; `output_schema` together with tools behaviour | Feasible (to verify in spike) | High: if not feasible, use ADK's LiteLLM connector with our router as a LiteLLM custom provider, or fall back to a thin in-house agent loop | Backend lead | M0 end |
-| Q-04 | Procrastinate semantics: per-account `lock`, `queueing_lock`, abort of running jobs, periodic tasks HA, throughput at our volume | Sufficient (spike) | Medium: switch queue layer to Dramatiq/Celery + outbox, workflow engine unchanged | Backend lead | M0 end |
+| Q-02 | ~~Gwenflow requirement~~ | **Closed 2026-11-30**: product owner confirmed no Gwenflow, ADK only (ADR-0006) | — | Product | Closed |
+| Q-03 | ~~ADK custom model adapter~~ | **Closed 2026-11-30**: feasible — see [spikes/Q-03](spikes/Q-03-adk-router-adapter.md) | — | Backend | Closed |
+| Q-04 | ~~Procrastinate semantics~~ | **Closed 2026-11-30**: sufficient; crash recovery verified; throughput still to be load-tested before GA — see [spikes/Q-04](spikes/Q-04-procrastinate-semantics.md) | — | Backend | Closed |
 | Q-05 | External client approvers: membership of role `org_member` with no org perms vs dedicated "guest" membership type and separate login experience | Org membership with restricted role + client_approver client role | Low–Medium (UX, seat counting) | Product | M3 start |
 | Q-06 | Client-level isolation in RLS (not only org-level) for regulated customers | App-layer only (L1/L2 + tests) | Medium (policies on all tables, performance) | CTO | Before first Enterprise deal |
 | Q-07 | Legal review of retention periods (audit 6 y, invoices 10 y, ops ledger 24 m + archive), processor/controller roles, DPA template | As in DATABASE_ARCHITECTURE.md §5 | Low (config) | Legal | Before beta |
@@ -27,7 +27,7 @@ Each item states the default the architecture currently assumes, so work can pro
 
 ## Challenged requirements (recorded transparently)
 
-1. **"Google ADK and Gwenflow working together"** — rejected for MVP; see ADR-0006, Q-02.
+1. **"Google ADK and Gwenflow working together"** — rejected; confirmed by product owner (ADR-0006, Q-02 closed).
 2. **"Orchestrator Agent" as autonomous coordinator** — replaced by deterministic workflow engine + intent-router agent; see AI_AGENT_ARCHITECTURE.md §1.
 3. **`conversion_events` table** — not stored in MVP (data protection); metrics only.
 4. **Keycloak** — kept for local/CI; production self-hosting deferred (ops burden) pending Q-01.

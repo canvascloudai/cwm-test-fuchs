@@ -32,7 +32,7 @@ Review date: 2026-11-30. Method: each checklist question answered against the do
 | R-5 | Billing used `unpaid` status not present in `subscriptions` enum. | Enum extended. |
 | R-6 | Overview said the API performs ad account discovery, while security design forbids the API from decrypting tokens. | Discovery moved to workers everywhere; API only exchanges the OAuth code and encrypts. |
 | R-7 | Guardrail schema lacked `always_require_approval` referenced by the evaluation algorithm. | Field added to `GuardrailLimits`. |
-| R-8 | Brief requires "Google ADK and Gwenflow working together"; verification shows overlapping roles and Gwenflow alpha status. | ADK only; Gwenflow rejected for MVP with re-evaluation trigger (ADR-0006, Q-02). |
+| R-8 | Brief requires "Google ADK and Gwenflow working together"; verification shows overlapping roles and Gwenflow alpha status. | ADK only; Gwenflow rejected — confirmed by product owner 2026-11-30 (ADR-0006, Q-02 closed). |
 | R-9 | Brief lists `conversion_events` entity; storing raw conversion events creates end-customer PII processing not needed for MVP. | Not stored; conversion metrics only; post-MVP with DPIA (Q-09). |
 | R-10 | Brief assumes Google Ads developer token access; Google sunset developer tokens on 2026-09-09. | Access modelled on Google Cloud project access levels; onboarding plan updated (feasibility §1.1). |
 | R-11 | Brief uses Meta "Standard/Advanced Access" terminology; Meta renamed tiers (Limited/Full; Marketing API Access Tier). | Feasibility report uses current names and the 500-calls/15-days, < 15% error criterion. |

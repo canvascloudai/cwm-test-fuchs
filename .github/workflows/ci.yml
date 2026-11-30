@@ -1,0 +1,152 @@
+name: ci
+
+on:
+  push:
+    branches: [main, "claude/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      ADP_TEST_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Format
+        run: uv run ruff format --check src tests alembic
+      - name: Lint
+        run: uv run ruff check src tests alembic
+      - name: Types (mypy --strict)
+        run: uv run mypy
+      - name: Module boundaries (import-linter)
+        run: uv run lint-imports
+      - name: OpenAPI contract is committed
+        run: uv run python scripts/export_openapi.py --check
+      - name: Tests (unit + integration incl. tenant isolation, RLS lint, crash recovery)
+        run: uv run pytest -q
+
+  frontend:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - name: Generated API types match the backend contract
+        run: pnpm gen:api && git diff --exit-code src/lib/api/schema.d.ts
+      - run: pnpm build
+
+  e2e:
+    needs: [backend, frontend]
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start Keycloak with the local realm
+        run: |
+          docker run -d --name keycloak -p 8080:8080 \
+            -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
+            -v "$PWD/infra/compose/keycloak/adpilot-realm.json:/opt/keycloak/data/import/adpilot-realm.json:ro" \
+            quay.io/keycloak/keycloak:26.4 start-dev --import-realm
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Database bootstrap + migrations
+        run: |
+          psql postgresql://postgres:postgres@localhost:5432/postgres -q -v migrator_password=migrator \
+            -v app_password=app -v ops_password=ops -v dbname=adpilot -f infra/db/bootstrap.sql
+          cd backend && uv sync --frozen && uv run alembic upgrade head
+      - name: Build web
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile && pnpm build && pnpm exec playwright install --with-deps chromium
+      - name: Start api, worker, web
+        run: |
+          set -a; . infra/compose/app.env; ADP_OTEL_ENABLED=false; set +a
+          (cd backend && nohup uv run uvicorn --factory adpilot.main_api:app --port 8000 > /tmp/api.log 2>&1 &)
+          (cd backend && nohup uv run python -m adpilot.main_worker > /tmp/worker.log 2>&1 &)
+          (cd frontend && NODE_ENV=production nohup pnpm start > /tmp/web.log 2>&1 &)
+          for i in $(seq 1 60); do curl -sf http://localhost:8080/realms/adpilot/.well-known/openid-configuration > /dev/null && break; sleep 3; done
+          for i in $(seq 1 30); do curl -sf http://localhost:8000/readyz > /dev/null && break; sleep 2; done
+      - name: Smoke test (browser)
+        working-directory: frontend
+        run: pnpm e2e:smoke
+      - name: Logs on failure
+        if: failure()
+        run: tail -n 200 /tmp/api.log /tmp/worker.log /tmp/web.log
+
+  security:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.32"
+      - name: Python dependency audit
+        working-directory: backend
+        run: uv export --frozen --no-dev --no-hashes --format requirements-txt > /tmp/req.txt && uvx pip-audit -r /tmp/req.txt --disable-pip
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: frontend/package.json
+      - name: Node dependency audit (production deps)
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile && pnpm audit --prod --audit-level high

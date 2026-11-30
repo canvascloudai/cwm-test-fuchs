@@ -1,0 +1,115 @@
+[project]
+name = "adpilot"
+version = "0.1.0"
+description = "ADPILOT backend (modular monolith)"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "fastapi>=0.165,<0.166",
+    "uvicorn[standard]>=0.32",
+    "pydantic[email]>=2.14,<3",
+    "pydantic-settings>=2.6",
+    "sqlalchemy[asyncio]>=2.1,<2.2",
+    "psycopg[binary,pool]>=3.2",
+    "alembic>=1.14",
+    "procrastinate>=3.12,<3.13",
+    "structlog>=24.4",
+    "pyjwt[crypto]>=2.10",
+    "httpx>=0.28",
+    "cryptography>=44",
+    "redis>=5.2",
+    "google-adk>=2.15,<2.16",
+    "opentelemetry-api>=1.29",
+    "opentelemetry-sdk>=1.29",
+    "opentelemetry-exporter-otlp-proto-http>=1.29",
+    "opentelemetry-instrumentation-fastapi>=0.50b0",
+    "opentelemetry-instrumentation-sqlalchemy>=0.50b0",
+    "uuid-utils>=0.10",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.25",
+    "hypothesis>=6.122",
+    "ruff>=0.8",
+    "mypy>=1.14",
+    "import-linter>=2.1",
+    "asgi-lifespan>=2.1",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/adpilot"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+filterwarnings = ["ignore::DeprecationWarning", "ignore::FutureWarning", "ignore::UserWarning"]
+markers = ["integration: needs PostgreSQL (ADP_TEST_ADMIN_URL)"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "ASYNC", "BLE", "RUF", "PT", "SIM"]
+ignore = ["S101", "RUF001", "RUF002", "RUF003", "B008", "RUF012"]  # RUF012: SQLAlchemy __table_args__
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "PT011", "PT018", "E501", "SIM117", "ASYNC220"]
+"alembic/**" = ["S608", "E501"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+mypy_path = "src"
+packages = ["adpilot"]
+plugins = ["pydantic.mypy"]
+warn_unused_ignores = false
+
+[[tool.mypy.overrides]]
+module = ["procrastinate.*", "uuid_utils.*", "google.*", "asgi_lifespan.*"]
+ignore_missing_imports = true
+
+[tool.importlinter]
+root_package = "adpilot"
+
+[[tool.importlinter.contracts]]
+name = "Domain modules never import workflows or agents"
+type = "forbidden"
+source_modules = ["adpilot.modules"]
+forbidden_modules = ["adpilot.workflows", "adpilot.ai"]
+
+[[tool.importlinter.contracts]]
+name = "AI runtime never imports domain modules"
+type = "forbidden"
+source_modules = ["adpilot.ai.model_router", "adpilot.ai.runtime_adk"]
+forbidden_modules = ["adpilot.modules"]
+
+[[tool.importlinter.contracts]]
+name = "Core is independent of modules, AI and workflows"
+type = "forbidden"
+source_modules = ["adpilot.core"]
+forbidden_modules = ["adpilot.modules", "adpilot.ai", "adpilot.workflows", "adpilot.api"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Module layering"
+type = "layers"
+# Routers (`<module>.api`) are the HTTP edge and may use the shared request dependencies.
+ignore_imports = [
+    "adpilot.modules.*.api -> adpilot.api.deps",
+    "adpilot.modules.*.api -> adpilot.modules.access.catalog",
+]
+layers = [
+    "adpilot.modules.clients",
+    "adpilot.modules.tenancy",
+    "adpilot.modules.access",
+    "adpilot.modules.identity | adpilot.modules.audit",
+]

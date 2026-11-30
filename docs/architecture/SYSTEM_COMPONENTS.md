@@ -24,7 +24,7 @@
 | **web** | Next.js server (Node 22 LTS) | SSR UI, OIDC login (BFF), session cookie, proxy `/api/*` to backend with bearer token, SSE relay | IdP, api | Horizontal, stateless (sessions in Redis) |
 | **api** | Uvicorn + FastAPI | REST `/v1`, authn (JWT validation), authz, validation, synchronous domain commands, transactional job enqueue, OAuth callbacks for ad platforms, billing webhooks | Postgres, Redis, S3, IdP JWKS, ad platforms (OAuth code exchange only; all other provider calls run in workers), billing | Horizontal, stateless |
 | **worker** | Procrastinate worker (asyncio) running the same codebase | Workflow steps, AI agent runs, ad operations, sync jobs, reports, notifications | Postgres, Redis, S3, model providers, ad platforms, email | Horizontal; separate queues/pools (see below) |
-| **scheduler** | Procrastinate periodic tasks (one active instance, leader via Postgres lock) | Emits periodic jobs (sync, optimisation evaluation, health checks, retention) | Postgres | 1 active (+1 standby) |
+| **scheduler** | *Not a separate process* (M0 finding, spike Q-04): every Procrastinate worker runs the periodic deferrer and the DB de-duplicates deferrals | Emits periodic jobs (sync, optimisation evaluation, health checks, retention, stalled-job recovery) | Postgres | n/a |
 | **migrator** | One-shot container | Alembic migrations with privileged DB role | Postgres | Run per deploy |
 | **postgres** | Managed PostgreSQL | System of record, RLS, job queue tables, workflow state | — | Vertical + read replica later |
 | **redis** | Managed Redis/Valkey | Token-bucket rate limiting per provider/account, short-lived cache, SSE pub/sub fan-out, BFF session store | — | Single primary + replica |
