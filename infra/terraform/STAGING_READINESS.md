@@ -111,7 +111,7 @@ the first `terraform apply` (bootstrap and staging) · later: the staging domain
 | 8 | Containers start, health checks pass | no |
 | 9 | Migrations on RDS | no |
 | 10 | Multi-tenant isolation in staging | no |
-| 11 | KMS encryption with the **AWS-backed** provider | **blocked: no AWS KMS key provider exists in code** (`ADP_KMS_PROVIDER=unavailable` fails closed) — needs an implementation decision |
+| 11 | KMS encryption with the **AWS-backed** provider | **implemented** (`AwsKmsKeyProvider`, offline tests with a KMS emulator; staging configured with `ADP_KMS_PROVIDER=aws`) — **not verified on AWS** until staging runs |
 | 12 | Worker processing and recovery on AWS | no |
 | 13 | CloudWatch logs, metrics, alarms | no |
 | 14 | No unresolved critical issue | open items: Keycloak Guava HIGH (Q-22), 53 unfixed backend base-image HIGH, MinIO local image |

@@ -38,7 +38,7 @@ infra/terraform/
 | Security | KMS keys `data` and `credentials` (rotation on); Secrets Manager for every credential; least-privilege IAM per service | API task role can only *encrypt* with the credentials key; worker can decrypt. |
 | Observability | CloudWatch log groups per service (KMS, 30 days), RDS logs, Container Insights, alarms (ALB 5xx, unhealthy targets, ECS CPU, RDS CPU/storage/memory, cache memory, **queue/workflow health**: oldest queued job age, queue depth, stalled jobs, failed jobs, workflow failures, job start latency p95, no active worker) → SNS (KMS) → e-mail, monthly AWS Budget | Queue metrics are CloudWatch EMF lines written by the worker (`ADPILOT/Queue`); thresholds are starting points for the staging load test. Traces (ADOT) are a follow-up; `ADP_OTEL_ENABLED=false` in staging for now. |
 | CI/CD | GitHub OIDC roles — see "CI trust model" below | **No long-lived AWS access keys anywhere.** |
-| App encryption | `ADP_KMS_PROVIDER=unavailable` | No AWS KMS key provider in code yet (M4); the app refuses the local dev key outside local/ci and fails closed if credential encryption is attempted. |
+| App encryption | `ADP_KMS_PROVIDER=aws`, `ADP_KMS_CREDENTIALS_KEY_ID` = the `credentials` key ARN | Envelope encryption of stored credentials with AWS KMS (`AwsKmsKeyProvider`, encryption context `adpilot:purpose=credential-dek`). API: `GenerateDataKey` only; worker: `Decrypt` only; both conditioned on that context. Implemented and tested offline (moto); **not yet verified on real AWS**. The local dev key is refused outside local/ci. |
 
 ### Secrets never enter Terraform state
 Generated credentials use Terraform **ephemeral** `random_password` values written through
