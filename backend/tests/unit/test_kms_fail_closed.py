@@ -47,8 +47,9 @@ def test_explicit_local_provider_from_environment_variable_is_refused(monkeypatc
         Settings()
 
 
-def test_aws_provider_is_refused_until_implemented() -> None:
-    with pytest.raises(ValidationError, match="not implemented"):
+def test_aws_provider_without_key_and_region_is_refused() -> None:
+    # Still fail closed: "aws" without an explicit key ARN and region never starts.
+    with pytest.raises(ValidationError, match="full KMS key ARN"):
         Settings(env=Environment.STAGING, kms_provider=KmsProvider.AWS)
 
 

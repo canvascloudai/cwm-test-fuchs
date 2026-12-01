@@ -30,10 +30,13 @@ locals {
     # collector (ADOT sidecar) is deployed, so enabling them would only fail to export to the
     # default localhost:4318. Turn on together with the ADOT follow-up (README).
     ADP_OTEL_ENABLED = "false"
-    # Fail closed: no AWS KMS key provider exists in code yet (planned with M4); the
-    # app refuses the local dev key outside local/ci and raises if credentials encryption
-    # is attempted. Never set this to "local" in staging.
-    ADP_KMS_PROVIDER = "unavailable"
+    # Credential envelope encryption with the customer-managed `credentials` key (pinned by
+    # ARN). IAM decides who may do what: the API may only GenerateDataKey (store, never read
+    # back), the worker may only Decrypt — both only with the adpilot encryption context.
+    # Never "local" in staging (the app refuses it).
+    ADP_KMS_PROVIDER           = "aws"
+    ADP_KMS_CREDENTIALS_KEY_ID = aws_kms_key.credentials.arn
+    ADP_AWS_REGION             = var.region
   }
   backend_secrets = {
     ADP_DB_URL    = "${local.secret_arn["db-app"]}:url::"
@@ -63,8 +66,13 @@ data "aws_iam_policy_document" "api_task" {
   }
   statement {
     sid       = "CredentialsEncryptOnly" # API stores OAuth tokens but can never read them back
-    actions   = ["kms:GenerateDataKey", "kms:Encrypt"]
+    actions   = ["kms:GenerateDataKey"]
     resources = [aws_kms_key.credentials.arn]
+    condition {
+      test     = "StringEquals"
+      variable = "kms:EncryptionContext:adpilot:purpose"
+      values   = ["credential-dek"] # backend/src/adpilot/core/security/crypto.py KMS_ENCRYPTION_CONTEXT
+    }
   }
 }
 
@@ -83,6 +91,11 @@ data "aws_iam_policy_document" "worker_task" {
     sid       = "CredentialsDecrypt" # provider calls run in workers
     actions   = ["kms:Decrypt"]
     resources = [aws_kms_key.credentials.arn]
+    condition {
+      test     = "StringEquals"
+      variable = "kms:EncryptionContext:adpilot:purpose"
+      values   = ["credential-dek"]
+    }
   }
 }
 
