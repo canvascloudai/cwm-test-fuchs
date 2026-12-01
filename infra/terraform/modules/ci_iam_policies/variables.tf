@@ -45,7 +45,15 @@ variable "state_kms_key_arn" {
 }
 
 variable "staging_route53_zone_id" {
-  type = string
+  description = "Staging public hosted zone id, or \"\" while no domain exists (then the CI roles get no Route 53 permissions at all)."
+  type        = string
+  default     = ""
+  nullable    = false
+  validation {
+    # A bare hosted-zone id only: no wildcard, ARN, "hostedzone/" prefix or other characters.
+    condition     = var.staging_route53_zone_id == "" || can(regex("^Z[A-Z0-9]{3,31}$", var.staging_route53_zone_id))
+    error_message = "staging_route53_zone_id must be \"\" or a bare Route 53 hosted zone id such as Z0123456789ABCDEFGHIJ."
+  }
 }
 
 variable "boundary_name" {

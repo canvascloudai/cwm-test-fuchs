@@ -161,3 +161,74 @@ run "every_managed_policy_fits_iam_size_limit" {
     error_message = "The split apply policies must together contain every statement exactly once."
   }
 }
+
+# ---------------------------------------------------------------- Route 53 is optional
+run "no_route53_permissions_without_a_zone" {
+  command = plan
+  variables {
+    staging_route53_zone_id = ""
+  }
+  assert {
+    condition = alltrue([for doc in [output.plan_read, output.apply_resources, output.apply_iam_and_guardrails, output.staging_boundary] :
+      !strcontains(doc, "route53")
+    ])
+    error_message = "Without a hosted zone no CI document may mention Route 53 (no wildcard fallback)."
+  }
+  assert {
+    condition     = alltrue([for k, n in output.managed_policy_sizes : n <= 6144])
+    error_message = "Managed policy size limit must hold without the Route 53 statements too."
+  }
+}
+
+run "route53_scoped_to_the_exact_zone" {
+  command = plan
+  variables {
+    staging_route53_zone_id = "Z0123456789ABCDEFGHIJ"
+  }
+  assert {
+    condition = [for s in jsondecode(output.plan_read).Statement : {
+      a = toset(flatten([s.Action])), r = flatten([s.Resource]) } if anytrue([for a in flatten([s.Action]) : startswith(a, "route53:")])
+      ] == [{
+        a = toset(["route53:GetHostedZone", "route53:ListResourceRecordSets", "route53:ListTagsForResource", "route53:GetChange"])
+        r = ["arn:aws:route53:::hostedzone/Z0123456789ABCDEFGHIJ", "arn:aws:route53:::change/*"]
+    }]
+    error_message = "Plan role: exactly one read-only Route 53 statement on exactly the given zone."
+  }
+  assert {
+    condition = [for s in jsondecode(output.apply).Statement : {
+      a = toset(flatten([s.Action])), r = flatten([s.Resource]) } if anytrue([for a in flatten([s.Action]) : startswith(a, "route53:")])
+      ] == [{
+        a = toset(["route53:ChangeResourceRecordSets", "route53:GetHostedZone", "route53:ListResourceRecordSets", "route53:ListTagsForResource", "route53:GetChange"])
+        r = ["arn:aws:route53:::hostedzone/Z0123456789ABCDEFGHIJ", "arn:aws:route53:::change/*"]
+    }]
+    error_message = "Apply role: exactly one Route 53 statement on exactly the given zone."
+  }
+  assert {
+    condition     = !strcontains(output.plan_read, "route53:*") && !strcontains(output.apply, "route53:*") && !strcontains(output.plan_read, "hostedzone/*") && !strcontains(output.apply, "hostedzone/*")
+    error_message = "No Route 53 action or zone wildcard."
+  }
+}
+
+run "rejects_wildcard_zone_id" {
+  command = plan
+  variables {
+    staging_route53_zone_id = "*"
+  }
+  expect_failures = [var.staging_route53_zone_id]
+}
+
+run "rejects_prefixed_zone_id" {
+  command = plan
+  variables {
+    staging_route53_zone_id = "hostedzone/Z0123456789ABCDEFGHIJ"
+  }
+  expect_failures = [var.staging_route53_zone_id]
+}
+
+run "rejects_partial_wildcard_zone_id" {
+  command = plan
+  variables {
+    staging_route53_zone_id = "Z0123*"
+  }
+  expect_failures = [var.staging_route53_zone_id]
+}

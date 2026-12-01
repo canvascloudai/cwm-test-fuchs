@@ -46,14 +46,24 @@ variable "trusted_branch" {
   type        = string
 }
 
+# Both REQUIRED (no default, empty rejected): staging cannot be planned or deployed without a
+# real, publicly delegated domain and its hosted zone. (Bootstrap, by contrast, works without one.)
 variable "domain_name" {
   description = "Base domain for staging; app.<domain> and auth.<domain> are created."
   type        = string
+  validation {
+    condition     = can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$", var.domain_name))
+    error_message = "domain_name must be a real lower-case DNS name such as staging.example.com."
+  }
 }
 
 variable "route53_zone_id" {
   description = "Public hosted zone that contains domain_name (for ACM validation and records)."
   type        = string
+  validation {
+    condition     = can(regex("^Z[A-Z0-9]{3,31}$", var.route53_zone_id))
+    error_message = "route53_zone_id must be the bare id of the real public hosted zone (e.g. Z0123456789ABCDEFGHIJ)."
+  }
 }
 
 variable "app_image_tag" {

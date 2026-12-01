@@ -143,7 +143,7 @@ locals {
     # Replaces AWS ReadOnlyAccess (which included s3:GetObject on every bucket).
     plan_read = jsonencode({
       Version = "2012-10-17"
-      Statement = [
+      Statement = concat([
         {
           Sid    = "DescribeRegionalServices"
           Effect = "Allow"
@@ -171,12 +171,6 @@ locals {
           Resource = "arn:${local.partition}:s3:::adpilot-staging-*"
         },
         {
-          Sid      = "Route53StagingZone"
-          Effect   = "Allow"
-          Action   = ["route53:GetHostedZone", "route53:ListResourceRecordSets", "route53:ListTagsForResource", "route53:GetChange"]
-          Resource = ["arn:${local.partition}:route53:::hostedzone/${var.staging_route53_zone_id}", "arn:${local.partition}:route53:::change/*"]
-        },
-        {
           Sid      = "Budgets"
           Effect   = "Allow"
           Action   = ["budgets:ViewBudget", "budgets:ListTagsForResource"]
@@ -188,7 +182,7 @@ locals {
           Action   = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:GetPolicy", "iam:GetPolicyVersion", "iam:GetOpenIDConnectProvider"]
           Resource = ["${local.iam_prefix}:role/adpilot/*", "${local.iam_prefix}:policy/adpilot/*", "${local.iam_prefix}:oidc-provider/${local.oidc_host}", "arn:${local.partition}:iam::aws:policy/*"]
         },
-      ]
+      ], local.route53_plan_statements)
     })
 
     # Permissions boundary: the MAXIMUM any role created by the staging stack can do —
@@ -242,7 +236,8 @@ locals {
 # Split into two managed policies: one document would exceed IAM's 6,144-character limit.
 # Explicit denies apply across every policy attached to the role.
 locals {
-  apply_statements = [
+  apply_statements = concat(local.apply_statements_base, local.route53_apply_statements)
+  apply_statements_base = [
     {
       Sid       = "RegionalServicesWithoutResourceLevelCreate"
       Effect    = "Allow"
@@ -279,12 +274,6 @@ locals {
     },
     { Sid = "StagingKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = "arn:${local.partition}:kms:${var.region}:${local.account_id}:alias/adpilot-staging-*" },
     { Sid = "KmsDiscovery", Effect = "Allow", Action = ["kms:ListAliases", "kms:ListKeys"], Resource = "*" },
-    {
-      Sid      = "Route53StagingZone"
-      Effect   = "Allow"
-      Action   = ["route53:ChangeResourceRecordSets", "route53:GetHostedZone", "route53:ListResourceRecordSets", "route53:ListTagsForResource", "route53:GetChange"]
-      Resource = ["arn:${local.partition}:route53:::hostedzone/${var.staging_route53_zone_id}", "arn:${local.partition}:route53:::change/*"]
-    },
     { Sid = "StagingBudget", Effect = "Allow", Action = "budgets:*", Resource = "arn:${local.partition}:budgets::${local.account_id}:budget/adpilot-staging-*" },
     {
       Sid       = "RoleWritesRequireBoundary"
@@ -382,4 +371,23 @@ locals {
       Statement = [for s in local.apply_statements : s if contains(local.apply_iam_sids, s.Sid)]
     })
   }
+}
+
+# Route 53: only when a real staging hosted zone exists. Without one (no domain yet) neither CI
+# role gets ANY Route 53 permission — never a wildcard zone. Supplying the zone id later and
+# re-applying bootstrap adds exactly that zone (plan: read; apply: read + record changes).
+locals {
+  route53_zone_ids = compact([var.staging_route53_zone_id]) # zero or one id
+  route53_plan_statements = [for z in local.route53_zone_ids : {
+    Sid      = "Route53StagingZone"
+    Effect   = "Allow"
+    Action   = ["route53:GetHostedZone", "route53:ListResourceRecordSets", "route53:ListTagsForResource", "route53:GetChange"]
+    Resource = ["arn:${local.partition}:route53:::hostedzone/${z}", "arn:${local.partition}:route53:::change/*"]
+  }]
+  route53_apply_statements = [for z in local.route53_zone_ids : {
+    Sid      = "Route53StagingZone"
+    Effect   = "Allow"
+    Action   = ["route53:ChangeResourceRecordSets", "route53:GetHostedZone", "route53:ListResourceRecordSets", "route53:ListTagsForResource", "route53:GetChange"]
+    Resource = ["arn:${local.partition}:route53:::hostedzone/${z}", "arn:${local.partition}:route53:::change/*"]
+  }]
 }

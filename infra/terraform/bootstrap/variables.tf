@@ -59,8 +59,18 @@ variable "staging_state_key" {
 }
 
 variable "staging_route53_zone_id" {
-  description = "Hosted zone the staging stack may write records into (Route 53 permissions are scoped to it)."
+  description = <<-EOT
+    Staging public hosted zone id. Optional: leave "" while no domain exists — the CI plan/apply
+    roles then get NO Route 53 permissions (never a wildcard). Set it once the delegated zone
+    exists and re-apply bootstrap to grant read (plan) / record changes (apply) on exactly that zone.
+  EOT
   type        = string
+  default     = ""
+  nullable    = false
+  validation {
+    condition     = var.staging_route53_zone_id == "" || can(regex("^Z[A-Z0-9]{3,31}$", var.staging_route53_zone_id))
+    error_message = "staging_route53_zone_id must be \"\" or a bare Route 53 hosted zone id such as Z0123456789ABCDEFGHIJ."
+  }
 }
 
 variable "create_github_oidc_provider" {
