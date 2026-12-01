@@ -54,17 +54,28 @@ No AWS secret, key or token is ever stored in GitHub (OIDC only).
 |---|---|
 | Dedicated staging AWS account | not production; account id needed for `aws_account_id` / bucket name |
 | Short-lived admin access for the one-time bootstrap | IAM Identity Center / SSO session preferred; never static keys in CI |
-| Public Route 53 hosted zone for the staging domain | zone id + domain; DNS delegation from the parent domain must work (ACM DNS validation) |
 | Region `eu-central-1`, service quotas for Fargate/RDS/NAT/EIP | defaults are normally sufficient |
 | GitHub OIDC provider | created by bootstrap (`create_github_oidc_provider = true`) unless one already exists in the account (then set `false`) |
 
+**Not** needed for bootstrap: a domain or hosted zone (see E).
+
 ### C. Created by Terraform
-* **bootstrap** (human, local state, once): state bucket `adpilot-tfstate-<account>` (versioned, SSE-KMS, **no Bucket Key** — required by the KMS encryption-context condition, public access blocked, TLS-only), state KMS key + alias, OIDC provider, plan role, apply role (two policies), state policies, permissions boundary `adpilot-staging-boundary`.
+* **bootstrap** (human, local state, once): state bucket `adpilot-tfstate-<account>` (versioned, SSE-KMS, **no Bucket Key** — required by the KMS encryption-context condition, public access blocked, TLS-only), state KMS key + alias, OIDC provider, plan role, apply role (two policies), state policies, permissions boundary `adpilot-staging-boundary`. Route 53 statements exist only when
+  `staging_route53_zone_id` is set — then scoped to exactly that zone; without it the CI roles have
+  no Route 53 access (tested in `modules/ci_iam_policies/tests` and `bootstrap/tests`).
 * **envs/staging** (first apply by a human, later by `deploy-staging`): VPC/subnets/NAT/endpoints/flow logs, ALB + ACM + WAF + Route 53 records, ECS cluster/services/task definitions/roles (under `/adpilot/staging/` with the boundary), RDS PostgreSQL 17 (encrypted, private, deletion protection, backups 7 d, managed master secret), Valkey, S3 buckets, ECR repositories, KMS `data` + `credentials` keys, Secrets Manager secrets (write-only values), CloudWatch log groups + alarms, SNS, budget, the GitHub deploy role. State locking: S3 lock file (`use_lockfile`), no DynamoDB.
 
 ### D. Information only the owner can supply
-AWS account id · staging domain and Route 53 zone id · alarm e-mail · who approves staging
-deployments (default: the owner) · approval of the first `terraform apply` (bootstrap and staging).
+AWS account id · alarm e-mail · who approves staging deployments (default: the owner) · approval of
+the first `terraform apply` (bootstrap and staging) · later: the staging domain (E).
+
+### E. Needed only before the staging plan (not for bootstrap)
+| Item | Notes |
+|---|---|
+| A domain the project owns | not purchased yet — the branding decision is open |
+| Public Route 53 hosted zone for the staging (sub)domain, delegated from the parent | zone id + domain; ACM DNS validation needs working delegation |
+| Bootstrap re-applied with `staging_route53_zone_id` | adds exact-zone Route 53 read (plan role) and record changes (apply role) |
+| `STAGING_DOMAIN`, `STAGING_ROUTE53_ZONE_ID` repository variables | the staging stack rejects empty or wildcard values |
 
 ## 4. Ordered path to the first deployment
 | # | Action | Who | Touches AWS | Evidence it worked |
@@ -76,6 +87,7 @@ deployments (default: the owner) · approval of the first `terraform apply` (boo
 | 5 | `scripts/validate-iam-policies.sh render … && … validate` with the admin session (read-only Access Analyzer) | owner | read-only API | no ERROR / SECURITY_WARNING |
 | 6 | Review `terraform plan` of `bootstrap`, then **approve** its apply | owner | **creates** IAM/S3/KMS | `terraform output` |
 | 7 | Set the AWS role variables from the outputs | owner | no | `verify` |
+| — | **Blocked until a domain exists (§3 E):** delegate the hosted zone, set `staging_route53_zone_id`, review + approve the bootstrap re-apply (only the two Route 53 statements change) | owner | **creates** a hosted zone; updates 2 IAM policies | bootstrap plan shows exactly those changes |
 | 8 | Push/merge to `main` → `terraform` / `plan-staging` runs with the plan role | CI | read-only | green job, plan in summary — **first real proof the plan role works** |
 | 9 | Review that plan; first `envs/staging` apply with `desired_count=0` (human, admin session) | owner | **creates** billable resources | apply output |
 | 10 | `deploy-staging` with `run_db_bootstrap=true` (and `apply_infra_changes=true` only after reviewing the guard's plan) | owner | yes | smoke checks, healthy services |
@@ -92,8 +104,8 @@ deployments (default: the owner) · approval of the first `terraform apply` (boo
 | 1 | Protected trusted branch | prepared (script), not applied |
 | 2 | `staging` environment restricted | prepared (script), not applied |
 | 3 | OIDC trust verified against the real repository/environment | **not verified** (needs step 4) |
-| 4 | AWS bootstrap prerequisites | missing (§3 B, D) |
-| 5 | Real AWS `terraform plan` | not run |
+| 4 | AWS bootstrap prerequisites | missing (§3 B, D); a domain is **no longer** a bootstrap prerequisite |
+| 5 | Real AWS `terraform plan` | **bootstrap plan run 2026-12-01** (account 246152664939, eu-central-1, code of this change): 23 to add, 0 change, 0 destroy, no Route 53 — see §7. Staging plan blocked until DNS (§3 E) |
 | 6 | Human review/approval of Terraform changes | process ready (guard in `deploy-staging`) |
 | 7 | Staging deployed | no |
 | 8 | Containers start, health checks pass | no |
@@ -103,3 +115,14 @@ deployments (default: the owner) · approval of the first `terraform apply` (boo
 | 12 | Worker processing and recovery on AWS | no |
 | 13 | CloudWatch logs, metrics, alarms | no |
 | 14 | No unresolved critical issue | open items: Keycloak Guava HIGH (Q-22), 53 unfixed backend base-image HIGH, MinIO local image |
+
+## 7. Evidence from AWS (read-only)
+| Date | Check | Result |
+|---|---|---|
+| 2026-11-30 | Account state (CLI, read-only) | no state bucket, no OIDC provider, no `/adpilot/` IAM, no Route 53 hosted zone — nothing pre-exists |
+| 2026-12-01 | `terraform plan` of `bootstrap` (local state, no zone, `trusted_branch=main`) | 23 resources to add, 0 to change, 0 to destroy; exact immutable OIDC subjects; state bucket SSE-KMS without Bucket Key; KMS rotation on |
+| 2026-12-01 | IAM Access Analyzer `ValidatePolicy` on all 9 rendered documents | **0 ERROR, 0 SECURITY_WARNING**. 1 WARNING `SPECIFIC_GITHUB_REPO_AND_BRANCH_RECOMMENDED` on the apply trust policy — expected: the environment subject has no ref by GitHub design; the `staging` environment's branch policy (`main` only) is the control. 6 SUGGESTIONs: redundant actions/resources (cosmetic), audience qualifier, and `kms:*` with `aws:ResourceTag` (key-level actions validated clean individually; narrow `kms:*` to the observed action list after the first real apply) |
+
+Both checks ran with the owner's interactive login; nothing was created. The plan role itself is
+still unproven until it runs a real plan in CI (runbook step 8).
+
