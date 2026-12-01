@@ -105,7 +105,7 @@ the first `terraform apply` (bootstrap and staging) · later: the staging domain
 | 2 | `staging` environment restricted | prepared (script), not applied |
 | 3 | OIDC trust verified against the real repository/environment | **not verified** (needs step 4) |
 | 4 | AWS bootstrap prerequisites | missing (§3 B, D); a domain is **no longer** a bootstrap prerequisite |
-| 5 | Real AWS `terraform plan` | not run — bootstrap plan possible now; staging plan blocked until DNS (§3 E) |
+| 5 | Real AWS `terraform plan` | **bootstrap plan run 2026-12-01** (account 246152664939, eu-central-1, code of this change): 23 to add, 0 change, 0 destroy, no Route 53 — see §7. Staging plan blocked until DNS (§3 E) |
 | 6 | Human review/approval of Terraform changes | process ready (guard in `deploy-staging`) |
 | 7 | Staging deployed | no |
 | 8 | Containers start, health checks pass | no |
@@ -115,3 +115,14 @@ the first `terraform apply` (bootstrap and staging) · later: the staging domain
 | 12 | Worker processing and recovery on AWS | no |
 | 13 | CloudWatch logs, metrics, alarms | no |
 | 14 | No unresolved critical issue | open items: Keycloak Guava HIGH (Q-22), 53 unfixed backend base-image HIGH, MinIO local image |
+
+## 7. Evidence from AWS (read-only)
+| Date | Check | Result |
+|---|---|---|
+| 2026-11-30 | Account state (CLI, read-only) | no state bucket, no OIDC provider, no `/adpilot/` IAM, no Route 53 hosted zone — nothing pre-exists |
+| 2026-12-01 | `terraform plan` of `bootstrap` (local state, no zone, `trusted_branch=main`) | 23 resources to add, 0 to change, 0 to destroy; exact immutable OIDC subjects; state bucket SSE-KMS without Bucket Key; KMS rotation on |
+| 2026-12-01 | IAM Access Analyzer `ValidatePolicy` on all 9 rendered documents | **0 ERROR, 0 SECURITY_WARNING**. 1 WARNING `SPECIFIC_GITHUB_REPO_AND_BRANCH_RECOMMENDED` on the apply trust policy — expected: the environment subject has no ref by GitHub design; the `staging` environment's branch policy (`main` only) is the control. 6 SUGGESTIONs: redundant actions/resources (cosmetic), audience qualifier, and `kms:*` with `aws:ResourceTag` (key-level actions validated clean individually; narrow `kms:*` to the observed action list after the first real apply) |
+
+Both checks ran with the owner's interactive login; nothing was created. The plan role itself is
+still unproven until it runs a real plan in CI (runbook step 8).
+
