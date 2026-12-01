@@ -97,7 +97,7 @@ criterion "deploy to staging via pipeline" is unmet. Nothing below is verified o
 | OIDC subject verification with a real token | `oidc-subject-check` workflow written, not run | trusted branch + `TRUSTED_BRANCH` variable |
 | IAM Access Analyzer validation | `scripts/validate-iam-policies.sh` written; rendering verified offline | AWS credentials |
 | Load test on staging-class RDS | runbook written, not run | staging |
-| AWS KMS key provider in code | not implemented; staging runs with `unavailable` (fail closed). **Blocks M0 DoD item 11** (KMS verified with the AWS-backed provider) | decision: implement for M0 or move criterion to M4 |
+| AWS KMS key provider | **implemented** (`AwsKmsKeyProvider`: GenerateDataKey/Decrypt, key ARN pinned, encryption context bound and required by IAM; API encrypt-only, worker decrypt-only); offline tests with moto. Verification on real AWS pending (DoD item 11) | staging deployment |
 | OTel traces on AWS (ADOT → X-Ray) | not implemented | follow-up |
 | `/readyz` checks Redis | not implemented. (The `api` ECS container **liveness** check on `/healthz` exists — `envs/staging/ecs.tf`; readiness is deliberately not used for ECS health so a pending migration never kills running tasks.) | follow-up |
 | Email delivery of invitations | not implemented (link shown once) | M1/M2 |
