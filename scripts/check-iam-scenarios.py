@@ -160,6 +160,25 @@ def cases() -> list[Case]:
         Case(
             "apply", "iam:GetOpenIDConnectProvider", f"{IAM}:oidc-provider/token.actions.githubusercontent.com", "ALLOW"
         ),
+        # ---- bootstrap state (bootstrap/terraform.tfstate) is unreadable for both CI roles
+        *[
+            Case(role, "s3:GetObject", f"{STATE_BUCKET}/bootstrap/terraform.tfstate", "DENY", why="bootstrap state")
+            for role in ("plan", "apply")
+        ],
+        *[
+            Case(
+                role,
+                "kms:Decrypt",
+                "arn:aws:kms:eu-central-1:123456789012:key/00000000-0000-0000-0000-000000000000",
+                "DENY",
+                {
+                    "kms:ViaService": "s3.eu-central-1.amazonaws.com",
+                    "kms:EncryptionContext:aws:s3:arn": f"{STATE_BUCKET}/bootstrap/terraform.tfstate",
+                },
+                "state key only for staging/ objects",
+            )
+            for role in ("plan", "apply")
+        ],
         Case("apply", "s3:PutObject", STATE_OBJECT, "ALLOW"),
         Case("apply", "s3:DeleteObject", STATE_OBJECT, "DENY"),
         # ---- point 4: boundary integrity

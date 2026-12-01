@@ -122,15 +122,24 @@ Run `scripts/github-staging-foundation.sh` with your own admin `gh` login; every
 ## One-time setup
 
 ### 1. Bootstrap the account (local admin credentials, once)
+The bootstrap state lives in the bucket bootstrap creates (`bootstrap/terraform.tfstate`). The very
+first run therefore starts with a **local** state via a git-ignored override file and migrates it
+straight after the apply — never leave bootstrap state only on a laptop or in a temporary container.
 ```bash
 cd infra/terraform/bootstrap
-terraform init
 cp terraform.tfvars.example terraform.tfvars   # state bucket, trusted_branch (zone id optional)
-terraform plan -out tfplan && terraform apply tfplan
+printf 'terraform {\n  backend "local" {}\n}\n' > first_run_override.tf   # git-ignored
+terraform init
+terraform plan -out tfplan            # review: only creates on a fresh account
+terraform apply tfplan
+rm first_run_override.tf
+cp backend.hcl.example backend.hcl    # set the real bucket name
+terraform init -migrate-state -backend-config=backend.hcl   # answer "yes": local -> S3
+terraform plan                        # must report: No changes
+rm -f terraform.tfstate terraform.tfstate.backup             # only after the plan above is clean
 ```
-Outputs: state bucket, plan/apply role ARNs. Bootstrap keeps **local** state; store `terraform.tfstate`
-securely or migrate it into the bucket (add an `s3` backend block with key `bootstrap/terraform.tfstate`
-and run `terraform init -migrate-state`).
+Every later bootstrap run: `terraform init -backend-config=backend.hcl` and plan/apply as usual.
+The CI roles cannot read `bootstrap/` (their S3 and KMS permissions are limited to `staging/`).
 
 ### 1a. Adding the staging domain later (before any staging plan)
 Bootstrap without `staging_route53_zone_id` gives the CI roles **no Route 53 permission at all** (never
