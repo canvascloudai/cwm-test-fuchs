@@ -104,8 +104,8 @@ the first `terraform apply` (bootstrap and staging) · later: the staging domain
 | 1 | Protected trusted branch | prepared (script), not applied |
 | 2 | `staging` environment restricted | prepared (script), not applied |
 | 3 | OIDC trust verified against the real repository/environment | **not verified** (needs step 4) |
-| 4 | AWS bootstrap prerequisites | missing (§3 B, D); a domain is **no longer** a bootstrap prerequisite |
-| 5 | Real AWS `terraform plan` | **bootstrap plan run 2026-12-01** (account 246152664939, eu-central-1, code of this change): 23 to add, 0 change, 0 destroy, no Route 53 — see §7. Staging plan blocked until DNS (§3 E) |
+| 4 | AWS bootstrap prerequisites | **bootstrap applied 2026-12-01** (§7); still missing: staging domain + hosted zone (§3 E), GitHub role variables (§3 A) |
+| 5 | Real AWS `terraform plan` | bootstrap: planned + applied (owner login). Staging plan via the CI plan role: not run — blocked until DNS (§3 E) |
 | 6 | Human review/approval of Terraform changes | process ready (guard in `deploy-staging`) |
 | 7 | Staging deployed | no |
 | 8 | Containers start, health checks pass | no |
@@ -123,6 +123,22 @@ the first `terraform apply` (bootstrap and staging) · later: the staging domain
 | 2026-12-01 | `terraform plan` of `bootstrap` (local state, no zone, `trusted_branch=main`) | 23 resources to add, 0 to change, 0 to destroy; exact immutable OIDC subjects; state bucket SSE-KMS without Bucket Key; KMS rotation on |
 | 2026-12-01 | IAM Access Analyzer `ValidatePolicy` on all 9 rendered documents | **0 ERROR, 0 SECURITY_WARNING**. 1 WARNING `SPECIFIC_GITHUB_REPO_AND_BRANCH_RECOMMENDED` on the apply trust policy — expected: the environment subject has no ref by GitHub design; the `staging` environment's branch policy (`main` only) is the control. 6 SUGGESTIONs: redundant actions/resources (cosmetic), audience qualifier, and `kms:*` with `aws:ResourceTag` (key-level actions validated clean individually; narrow `kms:*` to the observed action list after the first real apply) |
 
-Both checks ran with the owner's interactive login; nothing was created. The plan role itself is
+| 2026-12-01 | `terraform plan` of `bootstrap` from `main` (`fcb9c6d`, first-run local override) | 23 to add, 0 to change, 0 to destroy — identical to the reviewed plan |
+| 2026-12-01 | **`terraform apply` of that saved plan** (owner-approved) | `Apply complete! Resources: 23 added, 0 changed, 0 destroyed.` |
+| 2026-12-01 | State migration `local → s3://adpilot-tfstate-246152664939/bootstrap/terraform.tfstate` | migrated; object SSE `aws:kms` with the state key (no Bucket Key), versioned; follow-up `terraform plan`: **No changes**; local state files deleted |
+
+Bootstrap outputs (no secrets; needed for the GitHub variables in §3 A):
+
+| Output | Value |
+|---|---|
+| `state_bucket` | `adpilot-tfstate-246152664939` |
+| `terraform_plan_role_arn` | `arn:aws:iam::246152664939:role/adpilot/adpilot-gha-terraform-plan` |
+| `terraform_apply_staging_role_arn` | `arn:aws:iam::246152664939:role/adpilot/adpilot-gha-terraform-apply-staging` |
+| `github_oidc_provider_arn` | `arn:aws:iam::246152664939:oidc-provider/token.actions.githubusercontent.com` |
+| `staging_permissions_boundary_arn` | `arn:aws:iam::246152664939:policy/adpilot/adpilot-staging-boundary` |
+
+The plan and Access Analyzer checks ran with the owner's interactive login; the apply ran with the
+same login after explicit approval. Do **not** set `AWS_TERRAFORM_PLAN_ROLE_ARN` before the staging
+domain exists: the `plan-staging` job would then fail on every push to `main`. The plan role itself is
 still unproven until it runs a real plan in CI (runbook step 8).
 
