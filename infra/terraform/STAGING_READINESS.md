@@ -85,7 +85,7 @@ the first `terraform apply` (bootstrap and staging) · later: the staging domain
 | 3 | `trusted-branch` | owner | no | `verify` |
 | 4 | Actions → `oidc-subject-check` on `main` (approve the environment job) | owner | no | printed `sub` values equal §2 |
 | 5 | `scripts/validate-iam-policies.sh render … && … validate` with the admin session (read-only Access Analyzer) | owner | read-only API | no ERROR / SECURITY_WARNING |
-| 6 | Review `terraform plan` of `bootstrap`, then **approve** its apply | owner | **creates** IAM/S3/KMS | `terraform output` |
+| 6 | Review `terraform plan` of `bootstrap` (first run: local override), **approve** its apply, then immediately `terraform init -migrate-state` into `bootstrap/terraform.tfstate` and confirm `terraform plan` = no changes (README §1) | owner | **creates** IAM/S3/KMS | `terraform output`; state object in the bucket |
 | 7 | Set the AWS role variables from the outputs | owner | no | `verify` |
 | — | **Blocked until a domain exists (§3 E):** delegate the hosted zone, set `staging_route53_zone_id`, review + approve the bootstrap re-apply (only the two Route 53 statements change) | owner | **creates** a hosted zone; updates 2 IAM policies | bootstrap plan shows exactly those changes |
 | 8 | Push/merge to `main` → `terraform` / `plan-staging` runs with the plan role | CI | read-only | green job, plan in summary — **first real proof the plan role works** |
